@@ -288,9 +288,9 @@ class _StagePainter extends CustomPainter {
             ..strokeWidth = 1.5,
         );
       }
-      final ports = m.portCount == 1
-          ? 'Port ${m.startPort}'
-          : 'Ports ${m.startPort}-${m.endPort}';
+      final ports =
+          '${state.show.controllers.length > 1 ? '${state.show.controllerOf(m).name} ' : ''}'
+          '${m.portCount == 1 ? 'Port ${m.startPort}' : 'Ports ${m.startPort}-${m.endPort}'}';
       final tp =
           TextPainter(
             text: TextSpan(

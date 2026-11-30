@@ -24,9 +24,13 @@ class ModelPanel extends StatelessWidget {
       state.changed();
     }
 
-    final maxPorts = numPorts - m.startPort + 1;
+    final ctl = state.show.controllerOf(m);
+    final ports = ctl.portCount;
+    final maxPx = ctl.maxPixelsPerPort;
+    final maxPorts = (ports - m.startPort + 1).clamp(1, ports);
     return ListView(
-      key: ValueKey(m.id),
+      // A reshape swaps in a new model with the same id: rebuild the fields.
+      key: ObjectKey(m),
       padding: const EdgeInsets.all(12),
       children: [
         TextFormField(
@@ -39,18 +43,47 @@ class ModelPanel extends StatelessWidget {
           '${m.displayAs.isEmpty ? 'Model' : m.displayAs} · ${m.nodeCount} nodes\n${m.source}',
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        if (m.shape != null) ...[
+          const _Header('Shape'),
+          _ShapeSection(shape: m.shape!, onApply: (s) => state.reshape(m, s)),
+        ],
 
         const _Header('Controller ports'),
+        if (state.show.controllers.length > 1) ...[
+          _Drop<String>(
+            label: 'Controller',
+            value: state.show.controllerOf(m).id,
+            items: {for (final c in state.show.controllers) c.id: c.name},
+            onChanged: (id) => edit(() {
+              if (id == state.show.controllerOf(m).id) return;
+              m.controllerId = id;
+              // Move to free ports on the new controller if there are any.
+              final c = state.show.controllerOf(m);
+              final others = state.show.modelsOn(c).where((o) => o != m);
+              final clash = others.any(
+                (o) => o.startPort <= m.endPort && m.startPort <= o.endPort,
+              );
+              final free = state.show.firstFreePort(c);
+              if (clash && free != null) m.startPort = free;
+              if (m.startPort > c.portCount) m.startPort = 1;
+              if (m.endPort > c.portCount ||
+                  m.pixelsPerPort > c.maxPixelsPerPort) {
+                m.fitTo(c);
+              }
+            }),
+          ),
+          const SizedBox(height: 8),
+        ],
         Row(
           children: [
             Expanded(
               child: _Drop<int>(
                 label: 'Start port',
-                value: m.startPort,
-                items: {for (var p = 1; p <= numPorts; p++) p: '$p'},
+                value: m.startPort.clamp(1, ports),
+                items: {for (var p = 1; p <= ports; p++) p: '$p'},
                 onChanged: (v) => edit(() {
                   m.startPort = v;
-                  if (m.endPort > numPorts) m.portCount = numPorts - v + 1;
+                  if (m.endPort > ports) m.portCount = ports - v + 1;
                 }),
               ),
             ),
@@ -62,7 +95,7 @@ class ModelPanel extends StatelessWidget {
                 items: {for (var n = 1; n <= maxPorts; n++) n: '$n'},
                 onChanged: (v) => edit(() {
                   m.portCount = v;
-                  m.autoPixelsPerPort();
+                  m.autoPixelsPerPort(maxPx);
                 }),
               ),
             ),
@@ -77,12 +110,12 @@ class ModelPanel extends StatelessWidget {
                 label: 'Pixels per port',
                 value: m.pixelsPerPort,
                 min: 1,
-                max: maxPixelsPerPort,
+                max: maxPx,
                 onChanged: (v) => edit(() => m.pixelsPerPort = v),
               ),
             ),
             TextButton(
-              onPressed: () => edit(m.autoPixelsPerPort),
+              onPressed: () => edit(() => m.autoPixelsPerPort(maxPx)),
               child: const Text('Auto'),
             ),
           ],
@@ -91,7 +124,7 @@ class ModelPanel extends StatelessWidget {
           m.capacity >= m.nodeCount
               ? '${m.capacity} pixels on ${m.portCount} port(s) for ${m.nodeCount} nodes'
               : '${m.capacity} pixels on ${m.portCount} port(s): ${m.nodeCount - m.capacity} nodes will not light. '
-                    'Use more ports or more pixels per port (max $maxPixelsPerPort).',
+                    'Use more ports or more pixels per port (max $maxPx).',
           style: TextStyle(
             fontSize: 12,
             color: m.capacity >= m.nodeCount ? null : Colors.orangeAccent,
@@ -425,4 +458,87 @@ class _IntFieldState extends State<IntField> {
       if (v != null && v >= widget.min && v <= widget.max) widget.onChanged(v);
     },
   );
+}
+
+/// Size of a built-in strip or matrix. Changes apply on the button, so the
+/// model isn't rebuilt on every keystroke.
+class _ShapeSection extends StatefulWidget {
+  const _ShapeSection({required this.shape, required this.onApply});
+  final ShapeSpec shape;
+  final ValueChanged<ShapeSpec> onApply;
+
+  @override
+  State<_ShapeSection> createState() => _ShapeSectionState();
+}
+
+class _ShapeSectionState extends State<_ShapeSection> {
+  late int _count = widget.shape.count;
+  late int _cols = widget.shape.cols, _rows = widget.shape.rows;
+  late bool _serpentine = widget.shape.serpentine;
+
+  ShapeSpec get _spec => widget.shape.isStrip
+      ? ShapeSpec.strip(_count)
+      : ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine);
+
+  @override
+  Widget build(BuildContext context) {
+    final changed = _spec != widget.shape;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.shape.isStrip)
+          IntField(
+            label: 'Pixels',
+            value: _count,
+            min: 1,
+            max: ShapeSpec.maxStripPixels,
+            onChanged: (v) => setState(() => _count = v),
+          )
+        else ...[
+          Row(
+            children: [
+              Expanded(
+                child: IntField(
+                  label: 'Columns',
+                  value: _cols,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _cols = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: IntField(
+                  label: 'Rows',
+                  value: _rows,
+                  min: 1,
+                  max: ShapeSpec.maxSide,
+                  onChanged: (v) => setState(() => _rows = v),
+                ),
+              ),
+            ],
+          ),
+          CheckboxListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Serpentine (zig-zag) wiring'),
+            value: _serpentine,
+            onChanged: (v) => setState(() => _serpentine = v ?? true),
+          ),
+        ],
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.tonal(
+            onPressed: changed ? () => widget.onApply(_spec) : null,
+            child: Text(changed ? 'Apply (${_spec.count} pixels)' : 'Apply'),
+          ),
+        ),
+        Text(
+          "Pixels per port are spread evenly over the model's ports.",
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
 }

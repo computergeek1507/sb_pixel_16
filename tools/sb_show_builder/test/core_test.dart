@@ -153,6 +153,230 @@ void main() {
     });
   });
 
+  group('SB Player card', () {
+    /// Two controllers: A (400 nodes, ports 2-3) and B (30 nodes, port 5) on
+    /// the first; C (600 nodes, ports 1-2) on the second.
+    Show playerShow(String ip1, [String ip2 = '192.168.1.202']) {
+      final c1 = Controller(name: 'Garage', ip: ip1);
+      final c2 = Controller(name: 'Roof', ip: ip2);
+      return Show(
+        controllers: [c1, c2],
+        models: [
+          strip(400, name: 'A')
+            ..controllerId = c1.id
+            ..startPort = 2
+            ..portCount = 2
+            ..pixelsPerPort = 200,
+          strip(30, name: 'B')
+            ..controllerId = c1.id
+            ..startPort = 5,
+          strip(600, name: 'C')
+            ..controllerId = c2.id
+            ..startPort = 1
+            ..portCount = 2
+            ..pixelsPerPort = 300,
+        ],
+        settings: ShowSettings(target: ExportTarget.player),
+      );
+    }
+
+    test('needs a valid, distinct IP for every used controller', () {
+      expect(planPorts(playerShow('')).ok, isFalse);
+      expect(planPorts(playerShow('192.168.1.256')).ok, isFalse);
+      expect(planPorts(playerShow('10.0.0')).ok, isFalse);
+      expect(planPorts(playerShow('10.0.0.5', '10.0.0.5')).ok, isFalse);
+      expect(planPorts(playerShow('192.168.1.200')).ok, isTrue);
+
+      // An empty controller needs no IP, and is only a warning.
+      final show = playerShow('192.168.1.200');
+      show.models.removeWhere((m) => m.name == 'C');
+      show.controllers[1].ip = '';
+      final plan = planPorts(show);
+      expect(plan.ok, isTrue);
+      expect(plan.warnings.single, contains('Roof has no models'));
+      expect(jsonDecode(buildPlayerOutputsJson(plan))['e131'], hasLength(1));
+    });
+
+    test('an SB Pixel 16 card refuses models on two controllers', () {
+      final show = playerShow('192.168.1.200')
+        ..settings.target = ExportTarget.pixel16;
+      expect(planPorts(show).errors.single, contains('Garage, Roof'));
+      show.models.removeWhere((m) => m.name != 'C');
+      final plan = planPorts(show);
+      expect(plan.ok, isTrue);
+      expect(plan.channels, 1800);
+      final cfg = jsonDecode(buildConfigJson(plan));
+      expect(cfg['ports'][0], containsPair('startChannel', 1));
+      expect(cfg['ports'][0], containsPair('pixelCount', 300));
+    });
+
+    test('controllers sit end to end with their own universes', () {
+      final plan = planPorts(playerShow('192.168.1.200'));
+      final [g, r] = plan.controllers;
+      expect(g.channelStart, 0);
+      expect(g.channels, (200 + 200 + 30) * 3);
+      expect(g.universeStart, 1);
+      expect(g.universeEnd, 3); // 1290 channels / 510
+      expect(r.channelStart, 1290);
+      expect(r.channels, 1800);
+      expect(r.universeStart, 4);
+      expect(plan.channels, 1290 + 1800);
+      // Port start channels count from each controller's first channel.
+      expect(r.slots[0].startChannel, 1);
+      expect(r.slots[1].startChannel, 901);
+      // channelOf is the absolute FSEQ channel.
+      final show = playerShow('192.168.1.200');
+      final c = show.models.last;
+      final map = planPorts(show).channelOf[c.id]!;
+      expect(map[0], 1290);
+      expect(map[300], 1290 + 900, reason: 'first pixel of its 2nd port');
+    });
+
+    test('outputs, playlist, schedule and config paths', () {
+      final plan = planPorts(playerShow('192.168.1.200'));
+      final out = jsonDecode(buildPlayerOutputsJson(plan));
+      final e = (out['e131'] as List).cast<Map<String, dynamic>>();
+      expect(e, hasLength(2));
+      expect(e[0], {
+        'enabled': true,
+        'universe_start': 1,
+        'universe_size': 510,
+        'channel_start': 0,
+        'channel_count': 1290,
+        'multicast': false,
+        'unicast_ip': '192.168.1.200',
+      });
+      expect(e[1], containsPair('universe_start', 4));
+      expect(e[1], containsPair('channel_start', 1290));
+      expect(e[1], containsPair('channel_count', 1800));
+      expect(e[1], containsPair('unicast_ip', '192.168.1.202'));
+      expect(out['ddp'], isEmpty);
+
+      final paths = controllerConfigPaths(plan).values.toList();
+      expect(paths, [
+        'sb_pixel_16/Garage/config.json',
+        'sb_pixel_16/Roof/config.json',
+      ]);
+      final same = playerShow('192.168.1.200');
+      same.controllers[1].name = 'garage';
+      expect(
+        controllerConfigPaths(planPorts(same)).values.last,
+        'sb_pixel_16/garage_2/config.json',
+      );
+
+      final pl = jsonDecode(buildPlayerPlaylistJson('yard'));
+      expect(pl, {
+        'repeat': true,
+        'shuffle': false,
+        'entries': ['yard.fseq'],
+      });
+      final sch = jsonDecode(buildPlayerScheduleJson('yard'));
+      expect(sch['boot_playlist'], 'yard.json');
+      expect(sch['entries'], isEmpty);
+    });
+
+    test('every FSEQ channel lands on the right controller pixel', () {
+      final show = playerShow('192.168.1.200');
+      final plan = planPorts(show);
+      final out = jsonDecode(buildPlayerOutputsJson(plan));
+      final outputs = (out['e131'] as List).cast<Map<String, dynamic>>();
+
+      // A frame where every channel holds its own index (mod 251).
+      final frame = [for (var c = 0; c < plan.channels; c++) c % 251];
+      final received = <List<List<int>>>[];
+      for (final (k, cp) in plan.used.indexed) {
+        final e = outputs[k];
+        final cfg = jsonDecode(buildControllerNetConfigJson(cp));
+        expect(cfg['protocol'], 0, reason: 'PROTO_E131');
+        expect(cfg.containsKey('network'), isFalse);
+        final ports = (cfg['ports'] as List).cast<Map<String, dynamic>>();
+        final rawBuf = [
+          for (final p in ports) List.filled((p['pixelCount'] as int) * 3, -1),
+        ];
+        // E131Sender::sendFrame (sb_player_esp e131.h) ...
+        final start = e['channel_start'] as int;
+        final count = e['channel_count'] as int;
+        final size = e['universe_size'] as int;
+        var u = e['universe_start'] as int;
+        for (var ch = 0; ch < count; ch += size, u++) {
+          final data = frame.sublist(
+            start + ch,
+            start + (ch + size).clamp(0, count),
+          );
+          // ... received by parseE131() (SBPixel16.ino) on that controller.
+          for (var port = 0; port < 16; port++) {
+            final p0 = (ports[port]['startChannel'] as int) - 1;
+            final p1 = p0 + (ports[port]['pixelCount'] as int) * 3 - 1;
+            if (u < (cfg['universeStart'] as int)) continue;
+            final u0 =
+                (u - (cfg['universeStart'] as int)) *
+                (cfg['universeSize'] as int);
+            final u1 = u0 + data.length - 1;
+            for (var a = p0 > u0 ? p0 : u0; a <= (p1 < u1 ? p1 : u1); a++) {
+              rawBuf[port][a - p0] = data[a - u0];
+            }
+          }
+        }
+        received.add(rawBuf);
+      }
+
+      // Each model's nodes arrive on its own ports, in order, as rendered.
+      for (final m in show.models) {
+        final cp = plan.of(show.controllerOf(m));
+        final buf = received[plan.used.toList().indexOf(cp)];
+        final map = plan.channelOf[m.id]!;
+        for (var i = 0; i < m.nodeCount; i++) {
+          final port = m.startPort - 1 + i ~/ m.pixelsPerPort;
+          final off = (i % m.pixelsPerPort) * 3;
+          for (var b = 0; b < 3; b++) {
+            expect(
+              buf[port][off + b],
+              frame[map[i] + b],
+              reason: '${m.name} node $i',
+            );
+          }
+        }
+      }
+      // Unused ports get nothing.
+      for (final unused in [0, 3, 5, 15]) {
+        expect(received[0][unused].every((v) => v == -1), isTrue);
+      }
+      expect(received[1][2].every((v) => v == -1), isTrue);
+    });
+
+    test('controllers and assignments are saved in the project', () {
+      final show = playerShow('10.1.2.3');
+      final back = Show.fromProjectJson(show.toProjectJson());
+      expect(back.settings.target, ExportTarget.player);
+      expect(back.controllers.map((c) => (c.name, c.ip)).toList(), [
+        ('Garage', '10.1.2.3'),
+        ('Roof', '192.168.1.202'),
+      ]);
+      expect(back.controllerOf(back.models.last).name, 'Roof');
+
+      // Older files: no controllers list, IP in the settings.
+      final old = Show.fromProjectJson(
+        '{"format":"sb_show_builder","settings":{"controllerIp":"10.9.9.9"},'
+        '"models":[]}',
+      );
+      expect(old.controllers.single.ip, '10.9.9.9');
+      expect(old.settings.target, ExportTarget.pixel16);
+    });
+
+    test('removing a controller moves its models to the first', () {
+      final show = playerShow('10.1.2.3');
+      show.removeController(show.controllers[1]);
+      expect(show.controllers, hasLength(1));
+      expect(show.modelsOn(show.controllers.first), hasLength(3));
+      show.removeController(show.controllers.first);
+      expect(show.controllers, hasLength(1), reason: 'never empty');
+      for (var i = 0; i < 2 * maxControllers; i++) {
+        show.addController();
+      }
+      expect(show.controllers, hasLength(maxControllers));
+    });
+  });
+
   group('FSEQ export', () {
     test('file is what the SB Pixel 16 firmware expects', () async {
       final a = strip(20)

@@ -3,15 +3,19 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../core/build_info.dart';
 import '../core/effects.dart';
 import '../core/render.dart';
+import '../core/setup_sheet.dart';
 import '../core/show.dart';
 import '../io/platform.dart' as io;
 import '../services/xmodel_importer.dart';
+import 'controllers_dialog.dart';
+import 'upload_dialog.dart';
 import 'layout_canvas.dart';
 import 'model_panel.dart';
 import 'shapes_dialog.dart';
@@ -197,13 +201,27 @@ class _HomePageState extends State<HomePage> {
         onProgress: (d, t) => progress.value = d / t,
         cancelled: () => cancelled,
       );
-      final name = state.show.settings.fileName;
+      final st = state.show.settings;
+      final name = st.fileName;
+      Uint8List text(String s) => Uint8List.fromList(utf8.encode(s));
       return {
-        'config.json': Uint8List.fromList(utf8.encode(buildConfigJson(plan))),
+        if (st.target == ExportTarget.pixel16)
+          'config.json': text(buildConfigJson(plan))
+        else ...{
+          'outputs.json': text(buildPlayerOutputsJson(plan)),
+          'playlists/$name.json': text(buildPlayerPlaylistJson(name)),
+          'schedule.json': text(buildPlayerScheduleJson(name)),
+          for (final MapEntry(key: cp, value: path) in controllerConfigPaths(
+            plan,
+          ).entries)
+            path: text(buildControllerNetConfigJson(cp)),
+          for (final MapEntry(key: cp, value: path) in setupSheetPaths(
+            plan,
+          ).entries)
+            path: text(buildSetupSheet(cp, sequence: name)),
+        },
         'sequences/$name.fseq': fseq,
-        '$name.sbshow': Uint8List.fromList(
-          utf8.encode(state.show.toProjectJson()),
-        ),
+        '$name.sbshow': text(state.show.toProjectJson()),
       };
     } on ExportCancelled {
       return null;
@@ -213,9 +231,39 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  String _warningsText(PortPlan plan) => plan.warnings.isEmpty
+      ? ''
+      : '\n\nWarnings:\n${plan.warnings.map((w) => '• $w').join('\n')}';
+
   String _doneText(PortPlan plan, String where) {
     final st = state.show.settings;
     final mb = (plan.channels * st.frames / (1 << 20)).toStringAsFixed(1);
+    if (st.target == ExportTarget.player) {
+      final paths = controllerConfigPaths(plan);
+      final sheets = setupSheetPaths(plan);
+      String unis(ControllerPlan cp) => cp.universeCount > 1
+          ? 'universes ${cp.universeStart}-${cp.universeEnd}'
+          : 'universe ${cp.universeStart}';
+      return '$where\n\n'
+          '  outputs.json  (one unicast E1.31 or DDP output per controller)\n'
+          '  playlists/${st.fileName}.json  (repeats forever)\n'
+          '  schedule.json  (starts that playlist at power-on)\n'
+          '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
+          '${paths.values.map((p) => '  $p\n').join()}'
+          '${sheets.values.map((p) => '  $p  (settings to enter by hand)\n').join()}'
+          '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
+          '1. Set up each controller. "Upload to devices…" does this for SB Pixel 16, '
+          'Falcon V4/V5 and Genius. You can also copy an SB Pixel 16\'s config.json to '
+          'the root of its own SD card and power it up. For any other controller, '
+          'enter the settings from its setup sheet in its web page:\n'
+          '${plan.used.map((cp) => '     ${cp.controller.name} (${cp.controller.model.label}, ${cp.multicast ? 'multicast' : cp.controller.ip}):${cp.ddp ? 'DDP from channel ${cp.channelStart + 1}' : 'E1.31 ${unis(cp)}'}\n').join()}'
+          '2. Put this card in the SB Player and power it up. It imports outputs.json, '
+          'then plays ${st.fileName}.fseq in a loop, sending each controller its '
+          'channels.\n\n'
+          'schedule.json replaces any schedule already on the card. Add time windows '
+          'in the player\'s web UI if the show should only run at certain hours.'
+          '${_warningsText(plan)}';
+    }
     return '$where\n\n'
         '  config.json\n'
         '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
@@ -225,7 +273,7 @@ class _HomePageState extends State<HomePage> {
         '${st.fileName}.fseq in a loop forever.\n\n'
         'config.json is read on every boot, so remove it from the card to go back to '
         'E1.31/DDP. The network settings are not touched.'
-        '${plan.warnings.isEmpty ? '' : '\n\nWarnings:\n${plan.warnings.map((w) => '• $w').join('\n')}'}';
+        '${_warningsText(plan)}';
   }
 
   Future<void> _exportToCard() async {
@@ -236,7 +284,10 @@ class _HomePageState extends State<HomePage> {
 
     final keep = '${state.show.settings.fileName}.fseq';
     var delete = <String>[];
-    final others = await card.otherSequences(keep);
+    // The SB Player plays only its playlist, so other sequences don't matter.
+    final others = state.show.settings.target == ExportTarget.player
+        ? const <String>[]
+        : await card.otherSequences(keep);
     if (others.isNotEmpty && mounted) {
       final choice = await showDialog<String>(
         context: context,
@@ -282,6 +333,19 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _uploadToDevices() async {
+    final plan = state.plan;
+    if (!_checkPlan(plan)) return;
+    final problem = uploadProblem(state.show, plan);
+    if (problem != null) {
+      await _alert("Can't upload yet", problem);
+      return;
+    }
+    final files = await _renderCard(plan);
+    if (files == null || !mounted) return;
+    await showUploadDialog(context, show: state.show, plan: plan, files: files);
+  }
+
   Future<void> _exportZip() async {
     final plan = state.plan;
     if (!_checkPlan(plan)) return;
@@ -293,7 +357,8 @@ class _HomePageState extends State<HomePage> {
     }
     final zip = ZipEncoder().encodeBytes(archive);
     final path = await io.saveBytes(
-      '${state.show.settings.fileName}_sdcard.zip',
+      '${state.show.settings.fileName}_'
+      '${state.show.settings.target == ExportTarget.player ? 'sbplayer' : 'sdcard'}.zip',
       zip,
       _zipType,
     );
@@ -373,7 +438,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
+            padding: const EdgeInsets.only(right: 8),
             child:
                 (io.canWriteFolder ? OutlinedButton.icon : FilledButton.icon)(
                   icon: const Icon(Icons.archive_outlined),
@@ -381,6 +446,16 @@ class _HomePageState extends State<HomePage> {
                   onPressed: _exportZip,
                 ),
           ),
+          // Devices send no CORS headers, so a browser can't talk to them.
+          if (!kIsWeb)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.wifi_tethering),
+                label: const Text('Upload to devices…'),
+                onPressed: _uploadToDevices,
+              ),
+            ),
         ],
       ),
       body: Column(
@@ -479,6 +554,7 @@ class _HomePageState extends State<HomePage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
+                          '${state.show.controllers.length > 1 ? '${state.show.controllerOf(m).name} · ' : ''}'
                           '${m.portCount == 1 ? 'Port ${m.startPort}' : 'Ports ${m.startPort}-${m.endPort}'}'
                           ' · ${m.nodeCount} px · ${effectById(m.effect.effect).name}',
                         ),
@@ -495,6 +571,9 @@ class _HomePageState extends State<HomePage> {
     final plan = state.plan;
     final st = state.show.settings;
     final models = state.show.models;
+    final controllers = state.show.controllers;
+    final viewing = state.viewController;
+    final viewPlan = plan.of(viewing);
     final issues = [
       for (final e in plan.errors) (e, Colors.redAccent),
       for (final w in plan.warnings) (w, Colors.orangeAccent),
@@ -507,13 +586,28 @@ class _HomePageState extends State<HomePage> {
         children: [
           Row(
             children: [
+              if (controllers.length > 1) ...[
+                DropdownButton<Controller>(
+                  key: const ValueKey('viewController'),
+                  value: viewing,
+                  isDense: true,
+                  items: [
+                    for (final c in controllers)
+                      DropdownMenuItem(value: c, child: Text(c.name)),
+                  ],
+                  onChanged: (c) {
+                    if (c != null) state.viewControllerSet(c);
+                  },
+                ),
+                const SizedBox(width: 8),
+              ],
               const Text('Ports  '),
-              for (final s in plan.slots)
+              for (final s in viewPlan.slots)
                 Expanded(
                   child: Tooltip(
                     message: s.model == null
                         ? 'Port ${s.port}: unused (dark)'
-                        : 'Port ${s.port}: ${s.model!.name}\n${s.pixelCount} px · start ch ${s.startChannel}'
+                        : 'Port ${s.port}: ${s.model!.name}\n${s.pixelCount} px · start ch ${viewPlan.controllerChannel(s)}'
                               ' · ${colorOrders[s.colorOrder]} · ${s.brightness}%',
                     child: InkWell(
                       onTap: s.model == null
@@ -534,7 +628,9 @@ class _HomePageState extends State<HomePage> {
                               : null,
                         ),
                         child: Text(
-                          s.model == null
+                          viewPlan.slots.length > 32
+                              ? ''
+                              : s.model == null
                               ? '${s.port}'
                               : '${s.port}\n${s.pixelCount}',
                           textAlign: TextAlign.center,
@@ -555,6 +651,35 @@ class _HomePageState extends State<HomePage> {
           const SizedBox(height: 8),
           Row(
             children: [
+              DropdownButton<ExportTarget>(
+                key: const ValueKey('target'),
+                value: st.target,
+                items: const [
+                  DropdownMenuItem(
+                    value: ExportTarget.pixel16,
+                    child: Text('Card for SB Pixel 16'),
+                  ),
+                  DropdownMenuItem(
+                    value: ExportTarget.player,
+                    child: Text('Card for SB Player'),
+                  ),
+                ],
+                onChanged: (v) {
+                  st.target = v ?? ExportTarget.pixel16;
+                  state.changed();
+                },
+              ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                icon: const Icon(Icons.router_outlined, size: 18),
+                label: Text(
+                  controllers.length == 1
+                      ? 'Controllers…'
+                      : '${controllers.length} controllers…',
+                ),
+                onPressed: () => showControllersDialog(context, state),
+              ),
+              const SizedBox(width: 16),
               const Text('Loop length '),
               SizedBox(
                 width: 70,

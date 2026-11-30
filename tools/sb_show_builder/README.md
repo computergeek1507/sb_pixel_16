@@ -54,6 +54,115 @@ on every boot, so delete `config.json` from the card to go back to E1.31/DDP.
 Used ports are packed end to end in the FSEQ frame, in port order. Unused ports
 get 1 pixel at 0% brightness, so they stay dark.
 
+## Playing from an SB Player
+
+Instead of putting the card in the controller, you can have an
+[SB Player](https://github.com/computergeek1507/sb_player_esp) stream the show
+to the controllers over E1.31 or DDP. Set the export target to **Card for SB
+Player**, then open **Controllers…** in the bottom bar to add the controllers
+and set each one's type and IP. The card is then laid out for the player:
+
+```
+/outputs.json               one unicast E1.31 or DDP output per controller
+/playlists/<name>.json      the sequence, repeated forever
+/schedule.json              boot_playlist = <name>.json, no time windows
+/sequences/<name>.fseq      same FSEQ as above
+/sb_pixel_16/<controller>/config.json   each SB Pixel 16's setup, not for the player
+/setup/<controller>.txt     setup sheet for every controller
+/<name>.sbshow              copy of the project
+```
+
+### Controllers
+
+| Type | Ports | Pixels per port | Set up by |
+|---|---|---|---|
+| SB Pixel 16 | 16 | 340 | Upload to devices, or its `config.json` |
+| Falcon F16V4 / F16V5 | 16, or 32 with expansion | 1024 | Upload to devices |
+| Falcon F48V4 / F48V5 | 48 | 704 | Upload to devices |
+| Genius Pixel 8 / Pixel 16 / Pro 16 / Pro 32 | 8 / 16 / 16 / 32 | 2000 | Upload to devices |
+| Falcon F16V3 / F48 (V3) | 16, 32 / 48 | 680 | Setup sheet |
+| HinksPix EasyLights Pix16 / PRO V1/V2 / PRO V3 | 16 / 48 / 80 | 680 / 680 / 1024 | Setup sheet |
+| Other E1.31 / DDP controller | you choose | you choose | Setup sheet |
+
+Limits come from xLights' controller definitions (local pixel ports only, no
+smart receivers). Pick a model's controller in its properties, and switch the
+port bar between controllers with the drop-down on its left.
+
+In the FSEQ frame the controllers are placed one after another, in list order,
+and inside each one its used ports end to end. Controllers with no models are
+left out. Each used controller needs its own IP, and no two can share one. The
+player has 8 E1.31 and 8 DDP outputs, so up to 8 controllers of each.
+
+- **E1.31**: each controller gets its own run of universes, 510 channels each,
+  numbered on from the previous E1.31 controller. Its ports count from its own
+  first channel (universe start, channel 1). The SB Pixel 16 does not join
+  multicast groups, so everything is unicast.
+- **DDP**: the player sends offsets counted from the start of the FSEQ frame,
+  so a DDP controller numbers its channels from its place in the frame (what
+  xLights calls "keep channel numbers"). DDP needs SB Player firmware with the
+  standard DDP header (see below).
+
+A **Card for SB Pixel 16** still holds a single SB Pixel 16, so it refuses a
+show whose models are on several controllers or on another brand.
+
+### Setup sheets
+
+Every controller on an SB Player card gets `setup/<controller>.txt`. It holds
+the IP, the input mode (E1.31 universes and size, or the DDP start channel),
+and one row per port: model, pixels, start channel, universe:channel, color
+order, brightness and null pixels, plus the list of unused ports. For
+HinksPix, Falcon V3 and other controllers this is the way to set them up:
+type the values into the controller's web page.
+
+### Upload to devices
+
+**Upload to devices…** (desktop app only; the devices send no CORS headers,
+so a browser can't talk to them) does the setup over the network:
+
+1. Each controller is configured:
+   - **SB Pixel 16**: `POST /api/config`, the same config written to its SD
+     card as `/config.json` (it would otherwise override the saved config at
+     boot), then a reboot.
+   - **Falcon V4/V5**: board mode and input (`BM`), E1.31 universes (`IN`),
+     then one string per port (`SP`), through `PUT /api` as xLights does. The
+     bank's pixel protocol and each port's gamma are kept. A board-mode change
+     reboots the controller; the upload waits for it.
+   - **Genius**: reads `/api/config`, sets the input mode, universes or DDP
+     start channel, and each local output's start channel and pixel count,
+     and writes it back. Long-range outputs are left alone.
+   - Other types are skipped with a pointer to their setup sheet.
+2. The sequence, playlist, schedule and `outputs.json` go to the SB Player's
+   SD card through `POST /api/files`, and the player reboots and starts the
+   show. Enter the player's IP in **Controllers…**.
+
+With **Card for SB Pixel 16** it sends the sequence and `config.json` to the
+controller's SD card instead, saves the config and reboots it. Any other
+`.fseq` files already on that card still play in turn.
+
+Uploads to SB devices are paced to 256 KB/s, because their web server has no
+backpressure and a full-speed upload can exhaust the heap
+(`sbUploadBytesPerSecond` in `lib/services/device_upload.dart`). A 30 s,
+16-port show (about 20 MB) takes roughly 80 s.
+
+Firmware needed:
+
+- **SB Pixel 16**: this repository's firmware with `POST /api/files`
+  (`firmware/SBPixel16/page_files.h`) and the DDP fixes.
+- **SB Player**: sb_player_esp with `POST /api/files` and the standard DDP
+  header. Older players can still be set up with a card, over E1.31.
+
+### Setting up by hand
+
+1. Set up each controller: copy an SB Pixel 16's `sb_pixel_16/<controller>/config.json`
+   to the root of its own SD card and power it up (it keeps the setting after
+   the card is removed), or enter the values from `setup/<controller>.txt`.
+2. Put the card in the **player** and power it up. It imports `outputs.json`
+   (renaming it to `outputs.imported.json`) and starts the playlist at once,
+   without waiting for a clock.
+
+`schedule.json` replaces any schedule already on the card. Add time windows in
+the player's web UI if the show should only run at certain hours.
+
 ## Images, GIFs and video
 
 Choose **Image / GIF / Video** as the effect, then **Load image / GIF / video…**.
@@ -106,6 +215,8 @@ Releases:
   first time. In Firefox and Safari, use **Save as ZIP…** and unzip it to the
   card.
 - Video is not available. Images and GIFs work.
+- **Upload to devices…** is not available: controllers and players send no
+  CORS headers, so the browser can't read their replies. Use the desktop app.
 - Vendor sites don't send CORS headers, so the vendor catalog goes through the
   same proxy as xmodel_wiring_viewer (`lib/services/web_cors_proxy.dart`).
   **Import .xmodel file** needs no proxy.

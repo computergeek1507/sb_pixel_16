@@ -113,6 +113,7 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | POST | `/api/reboot` | Reboot the controller |
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |
+| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); SB Show Builder sends 256 KB/s |
 
 ### Key defaults
 
@@ -121,6 +122,9 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 - Input protocols: `0` = E1.31, `1` = DDP, `2` = FSEQ (SD card)
 - Data timeout: outputs blank after 1 s with no packets
 - E1.31 UDP port 5568 · DDP UDP port 4048 · HTTP port 80
+- DDP: standard v1 header (offset in bytes 4–7, length in 8–9, optional
+  timecode). Every data packet is applied, not only the one with PUSH set, and
+  data type 0 (what xLights and FPP send), 0x01 or 0x0B is accepted.
 
 ### Front-panel controls (two buttons)
 

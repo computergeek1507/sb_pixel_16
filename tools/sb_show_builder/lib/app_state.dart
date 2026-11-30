@@ -15,6 +15,25 @@ class ShowState extends ChangeNotifier {
 
   PortPlan? _plan;
   Timer? _saveTimer;
+  String? _viewControllerId;
+
+  /// Controller whose ports the port bar shows, and that new models go on:
+  /// the selected model's, otherwise the last one picked.
+  Controller get viewController {
+    final m = selected;
+    if (m != null) return show.controllerOf(m);
+    return show.controllers.firstWhere(
+      (c) => c.id == _viewControllerId,
+      orElse: () => show.controllers.first,
+    );
+  }
+
+  void viewControllerSet(Controller c) {
+    _viewControllerId = c.id;
+    final m = selected;
+    if (m != null && show.controllerOf(m) != c) selectedId = null;
+    notifyListeners();
+  }
 
   PortPlan get plan => _plan ??= planPorts(show);
 
@@ -37,16 +56,25 @@ class ShowState extends ChangeNotifier {
   void select(String? id) {
     if (selectedId == id) return;
     selectedId = id;
+    final m = selected;
+    if (m != null) _viewControllerId = show.controllerOf(m).id;
     notifyListeners();
   }
 
   /// Adds [m] on the first free ports, staggered so new models don't stack.
-  void add(LayoutModel m) {
-    final free = show.firstFreePort() ?? 1;
-    m.startPort = free;
-    if (m.endPort > numPorts) {
-      m.portCount = numPorts - free + 1;
-      m.autoPixelsPerPort();
+  /// A new model gets [defaultPixelsPerPort] per port on as many ports as
+  /// hold it; with [keepWiring] (a duplicate) its port count and pixels per
+  /// port stay as they are, unless they don't fit the controller.
+  void add(LayoutModel m, {bool keepWiring = false}) {
+    final c = viewController;
+    m.controllerId = c.id;
+    m.startPort = show.firstFreePort(c) ?? 1;
+    if (!keepWiring) {
+      m.useDefaultWiring(c);
+    } else if (m.endPort > c.portCount ||
+        m.pixelsPerPort > c.maxPixelsPerPort) {
+      m.portCount = m.portCount.clamp(1, c.portCount - m.startPort + 1);
+      m.autoPixelsPerPort(c.maxPixelsPerPort);
     }
     final k = show.models.length % 6;
     m.x = (stageWidth * (0.2 + 0.12 * k)).clamp(
@@ -65,19 +93,31 @@ class ShowState extends ChangeNotifier {
     changed();
   }
 
+  /// Rebuilds the built-in strip or matrix [m] at size [s], in place. It
+  /// keeps its port count, and its pixels are spread evenly over those ports;
+  /// more ports are added only if they would go over the controller's limit.
+  void reshape(LayoutModel m, ShapeSpec s) {
+    final i = show.models.indexWhere((e) => e.id == m.id);
+    if (i < 0 || m.shape == s) return;
+    final r = m.withShape(s)..spreadOverPorts(show.controllerOf(m));
+    show.models[i] = r;
+    changed();
+  }
+
   void duplicate(LayoutModel m) {
     final copy = LayoutModel.fromJson({
       ...m.toJson(),
       'id': newId(),
       'name': '${m.name} copy',
     });
-    add(copy..x = m.x + 40);
+    add(copy..x = m.x + 40, keepWiring: true);
   }
 
   void load(Show s, String name) {
     show = s;
     projectName = name;
     selectedId = null;
+    _viewControllerId = null;
     _plan = null;
     dirty = false;
     notifyListeners();

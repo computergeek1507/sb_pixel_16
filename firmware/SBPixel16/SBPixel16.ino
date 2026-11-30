@@ -33,6 +33,7 @@
 #include "page_index.h"
 #include "page_config.h"
 #include "page_ota.h"
+#include "page_files.h"
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -88,7 +89,7 @@ static const uint8_t ACN_ID[12] = {
 };
 
 // ── DDP packet buffer ─────────────────────────────────────────────────────────
-static uint8_t ddpBuf[1450];
+static uint8_t ddpBuf[1460];   // 14-byte header (with timecode) + 1440 data
 
 // ── Config load / save ────────────────────────────────────────────────────────
 
@@ -499,11 +500,20 @@ static void parseDDP() {
                       ((uint32_t)ddpBuf[6] << 8)  |  ddpBuf[7];
     uint16_t dlen   = ((uint16_t)ddpBuf[8] << 8)  |  ddpBuf[9];
 
-    if (!(flags & 0x01)) return;
-    if (type != 0x01)    return;
+    // Version 1 data packets only: not queries (0x02) or replies (0x04). PUSH
+    // (0x01) marks the last packet of a frame, so it is not required here;
+    // every packet carries pixel data.
+    if ((flags & 0xC0) != 0x40) return;
+    if (flags & 0x06) return;
+    // Data type: xLights and FPP send 0 (undefined), the DDP spec's RGB 8-bit
+    // is 0x0B, and older SB tools sent 0x01. Anything else isn't RGB pixels.
+    if (type != 0x00 && type != 0x01 && type != 0x0B) return;
 
-    if (10 + dlen > len) dlen = (uint16_t)(len - 10);
-    const uint8_t *data = &ddpBuf[10];
+    int hdr = (flags & 0x10) ? 14 : 10;   // TIMECODE flag adds 4 header bytes
+    if (len <= hdr) return;
+    if (hdr + dlen > len) dlen = (uint16_t)(len - hdr);
+    if (dlen == 0) return;
+    const uint8_t *data = &ddpBuf[hdr];
 
     uint32_t pktAbs0 = offset;
     uint32_t pktAbs1 = offset + dlen - 1;
@@ -749,6 +759,7 @@ void setupWebServer() {
 
     web.on("/api/ota/firmware",   HTTP_POST, api_ota_complete, api_ota_firmware_upload);
     web.on("/api/ota/filesystem", HTTP_POST, api_ota_complete, api_ota_filesystem_upload);
+    web.on("/api/files",          HTTP_POST, api_files_complete, api_files_upload);
 
     web.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 

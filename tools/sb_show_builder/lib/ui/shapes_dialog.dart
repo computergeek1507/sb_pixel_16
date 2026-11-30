@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../core/show.dart';
-import '../models/wired_model.dart';
 import 'model_panel.dart' show IntField;
 
 /// A plain strip or matrix, for props that have no vendor .xmodel.
@@ -22,43 +21,11 @@ class _ShapeDialogState extends State<_ShapeDialog> {
   int _count = 50, _cols = 16, _rows = 16;
   bool _serpentine = true;
 
-  LayoutModel _build() {
-    final nodes = <WiredNode>[];
-    if (_kind == 'strip') {
-      for (var i = 0; i < _count; i++) {
-        nodes.add(WiredNode(node: i + 1, x: i.toDouble(), y: 0));
-      }
-      return LayoutModel.fromWired(
-        WiredModel.fromNodes(
-          name: 'Strip $_count',
-          displayAs: 'Single Line',
-          nodes: nodes,
-        ),
-        source: 'Built-in strip',
-      );
-    }
-    // Rows from the top, first pixel top-left; serpentine reverses every other row.
-    for (var r = 0; r < _rows; r++) {
-      for (var c = 0; c < _cols; c++) {
-        final col = _serpentine && r.isOdd ? _cols - 1 - c : c;
-        nodes.add(
-          WiredNode(
-            node: r * _cols + c + 1,
-            x: col.toDouble(),
-            y: r.toDouble(),
-          ),
-        );
-      }
-    }
-    return LayoutModel.fromWired(
-      WiredModel.fromNodes(
-        name: 'Matrix ${_cols}x$_rows',
-        displayAs: 'Matrix',
-        nodes: nodes,
-      ),
-      source: 'Built-in matrix${_serpentine ? ', serpentine' : ''}',
-    );
-  }
+  LayoutModel _build() => LayoutModel.fromShape(
+    _kind == 'strip'
+        ? ShapeSpec.strip(_count)
+        : ShapeSpec.matrix(_cols, _rows, serpentine: _serpentine),
+  );
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -90,7 +57,7 @@ class _ShapeDialogState extends State<_ShapeDialog> {
               label: 'Pixels',
               value: _count,
               min: 1,
-              max: 5440,
+              max: ShapeSpec.maxStripPixels,
               onChanged: (v) => _count = v,
             )
           else ...[
@@ -101,7 +68,7 @@ class _ShapeDialogState extends State<_ShapeDialog> {
                     label: 'Columns',
                     value: _cols,
                     min: 1,
-                    max: 200,
+                    max: ShapeSpec.maxSide,
                     onChanged: (v) => _cols = v,
                   ),
                 ),
@@ -111,7 +78,7 @@ class _ShapeDialogState extends State<_ShapeDialog> {
                     label: 'Rows',
                     value: _rows,
                     min: 1,
-                    max: 200,
+                    max: ShapeSpec.maxSide,
                     onChanged: (v) => _rows = v,
                   ),
                 ),

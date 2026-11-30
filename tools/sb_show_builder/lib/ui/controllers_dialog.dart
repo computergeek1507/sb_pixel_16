@@ -1,0 +1,306 @@
+import 'package:flutter/material.dart';
+
+import '../app_state.dart';
+import '../core/controllers.dart';
+import '../core/show.dart';
+
+/// Add, rename and remove controllers; set each one's type, IP and how the
+/// SB Player feeds it (E1.31 or DDP); and the SB Player's own IP.
+Future<void> showControllersDialog(BuildContext context, ShowState state) =>
+    showDialog<void>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: state,
+        builder: (context, _) => _ControllersDialog(state: state),
+      ),
+    );
+
+class _ControllersDialog extends StatelessWidget {
+  const _ControllersDialog({required this.state});
+  final ShowState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final show = state.show;
+    final plan = state.plan;
+    final player = show.settings.target == ExportTarget.player;
+    final small = Theme.of(context).textTheme.bodySmall;
+
+    void edit(VoidCallback f) {
+      f();
+      // Keep every model inside its controller's limits.
+      for (final m in show.models) {
+        final c = show.controllerOf(m);
+        if (m.startPort > c.portCount) m.startPort = 1;
+        if (m.endPort > c.portCount || m.pixelsPerPort > c.maxPixelsPerPort) {
+          m.fitTo(c);
+        }
+      }
+      state.changed();
+    }
+
+    String summary(Controller c) {
+      final cp = plan.of(c);
+      if (!cp.used) return 'No models';
+      final models = show.modelsOn(c).length;
+      final ports = cp.slots.where((s) => s.model != null).length;
+      final input = !player
+          ? ''
+          : cp.ddp
+          ? ' · DDP from ch ${cp.channelStart + 1}'
+          : ' · universe ${cp.universeStart}'
+                '${cp.universeCount > 1 ? '-${cp.universeEnd}' : ''}';
+      return '$models model(s) · $ports port(s) · ${cp.channels} ch$input';
+    }
+
+    return AlertDialog(
+      title: const Text('Controllers'),
+      content: SizedBox(
+        width: 720,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                player
+                    ? 'The SB Player sends each controller its own channels over '
+                          'unicast E1.31 or DDP (up to $maxPlayerOutputsPerProtocol '
+                          'of each).'
+                    : 'An SB Pixel 16 card holds one SB Pixel 16. Choose "Card for '
+                          'SB Player" to drive several controllers, or other brands.',
+                style: small,
+              ),
+              if (player) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: 220,
+                  child: TextFormField(
+                    key: const ValueKey('playerIp'),
+                    initialValue: show.settings.playerIp,
+                    decoration: const InputDecoration(
+                      labelText: 'SB Player IP (for Upload to devices)',
+                      hintText: '192.168.1.150',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      show.settings.playerIp = v.trim();
+                      state.changed();
+                    },
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              for (final c in show.controllers) ...[
+                _ControllerRow(
+                  controller: c,
+                  player: player,
+                  summary: summary(c),
+                  needsIp:
+                      player &&
+                      plan.of(c).used &&
+                      !plan.of(c).multicast &&
+                      !isValidIpv4(c.ip),
+                  edit: edit,
+                  onRemove: show.controllers.length > 1
+                      ? () => edit(() => show.removeController(c))
+                      : null,
+                  removeTip: show.controllers.length > 1
+                      ? 'Remove (its models move to '
+                            '${show.controllers.firstWhere((o) => o != c).name})'
+                      : 'A show needs one controller',
+                ),
+                const Divider(height: 20),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton.icon(
+          icon: const Icon(Icons.add),
+          label: const Text('Add controller'),
+          onPressed: show.controllers.length < maxControllers
+              ? () {
+                  final c = show.addController();
+                  if (c != null) {
+                    state.changed();
+                    state.viewControllerSet(c);
+                  }
+                }
+              : null,
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Done'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ControllerRow extends StatelessWidget {
+  const _ControllerRow({
+    required this.controller,
+    required this.player,
+    required this.summary,
+    required this.needsIp,
+    required this.edit,
+    required this.onRemove,
+    required this.removeTip,
+  });
+  final Controller controller;
+  final bool player, needsIp;
+  final String summary, removeTip;
+  final void Function(VoidCallback) edit;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final model = c.model;
+    final small = Theme.of(context).textTheme.bodySmall;
+    final how = switch (model.autoConfig) {
+      AutoConfig.sbPixel16 ||
+      AutoConfig.falconV4 ||
+      AutoConfig.genius => 'Set up by Upload to devices',
+      AutoConfig.none => 'Set up by hand from its setup sheet',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              flex: 3,
+              child: TextFormField(
+                key: ValueKey('name${c.id}'),
+                initialValue: c.name,
+                decoration: InputDecoration(
+                  labelText: 'Name',
+                  isDense: true,
+                  helperText: summary,
+                ),
+                onChanged: (v) => edit(
+                  () => c.name = v.trim().isEmpty ? 'Controller' : v.trim(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 4,
+              child: DropdownButtonFormField<String>(
+                key: ValueKey('model${c.id}'),
+                initialValue: model.id,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: 'Type',
+                  isDense: true,
+                  helperText:
+                      '${c.portCount} ports · ${c.maxPixelsPerPort} px/port · $how',
+                ),
+                items: [
+                  for (final m in controllerModels)
+                    DropdownMenuItem(value: m.id, child: Text(m.label)),
+                ],
+                onChanged: (id) => edit(() => c.modelId = id ?? sbPixel16Id),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: TextFormField(
+                key: ValueKey('ip${c.id}'),
+                initialValue: c.ip,
+                decoration: InputDecoration(
+                  labelText: 'IP address',
+                  hintText: '192.168.1.200',
+                  isDense: true,
+                  helperText: player && c.ipOptional && c.ip.isEmpty
+                      ? 'Blank: multicast'
+                      : null,
+                  errorText: needsIp ? 'Needed' : null,
+                ),
+                onChanged: (v) {
+                  c.ip = v.trim();
+                  edit(() {});
+                },
+              ),
+            ),
+            IconButton(
+              tooltip: removeTip,
+              icon: const Icon(Icons.delete_outline),
+              onPressed: onRemove,
+            ),
+          ],
+        ),
+        if (player || model.custom) ...[
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              if (player) ...[
+                Text('Input  ', style: small),
+                SegmentedButton<InputProtocol>(
+                  segments: const [
+                    ButtonSegment(
+                      value: InputProtocol.e131,
+                      label: Text('E1.31'),
+                    ),
+                    ButtonSegment(value: InputProtocol.ddp, label: Text('DDP')),
+                  ],
+                  selected: {c.protocol},
+                  showSelectedIcon: false,
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onSelectionChanged: (v) => edit(() => c.protocol = v.first),
+                ),
+                const SizedBox(width: 16),
+              ],
+              if (model.custom) ...[
+                SizedBox(
+                  width: 90,
+                  child: TextFormField(
+                    key: ValueKey('ports${c.id}'),
+                    initialValue: '${c.customPorts}',
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Ports',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      final n = int.tryParse(v);
+                      if (n != null && n >= 1 && n <= maxCustomPorts) {
+                        edit(() => c.customPorts = n);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 120,
+                  child: TextFormField(
+                    key: ValueKey('px${c.id}'),
+                    initialValue: '${c.customMaxPixels}',
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Max px / port',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      final n = int.tryParse(v);
+                      if (n != null && n >= 1 && n <= maxCustomPixels) {
+                        edit(() => c.customMaxPixels = n);
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
