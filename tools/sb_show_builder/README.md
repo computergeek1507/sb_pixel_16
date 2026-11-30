@@ -90,6 +90,15 @@ builds the Windows and web versions as downloadable artifacts. On pushes to
 https://computergeek1507.github.io/sb_pixel_16/. GitHub Pages must be set to
 **Source: GitHub Actions** (repo Settings → Pages) once for this to work.
 
+Releases:
+
+- Every push to `main` that changes the app replaces the
+  [`show-builder-latest`](https://github.com/computergeek1507/sb_pixel_16/releases/tag/show-builder-latest)
+  pre-release with fresh `SBShowBuilder-windows.zip` and `SBShowBuilder-web.zip` files.
+- Pushing a tag such as `show-builder-v1.0.0` (`git tag show-builder-v1.0.0 &&
+  git push origin show-builder-v1.0.0`) creates a permanent release. The exe
+  is stamped with version 1.0.0.
+
 ### Web build differences
 
 - There is no direct SD card write: use **Save as ZIP…** and unzip it to the

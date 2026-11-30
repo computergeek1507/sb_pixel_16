@@ -155,8 +155,9 @@ network connection required.
 that builds a looping show for this controller: pick props from the xLights vendor catalog
 or local `.xmodel` files, assign ports, choose a WLED-style effect (or an image/GIF/video)
 per prop, and write `config.json` + `sequences/*.fseq` straight to the SD card.
-**Try it in the browser:** https://computergeek1507.github.io/sb_pixel_16/ (built from
-`main` by CI; Windows builds are on the **Actions** tab).
+**Try it in the browser:** https://computergeek1507.github.io/sb_pixel_16/ ·
+**Windows:** [latest build](https://github.com/computergeek1507/sb_pixel_16/releases/tag/show-builder-latest)
+(or a versioned release from the **Releases** page).
 
 ---
 
