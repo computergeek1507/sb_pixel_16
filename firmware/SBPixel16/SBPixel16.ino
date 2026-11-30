@@ -195,8 +195,16 @@ void loadConfig() {
     if (!f) return;
     String json = f.readString();
     f.close();
-    if (!jsonToConfig(json))
+    String err;
+    if (!jsonToConfig(json)) {
         Serial.println("Config parse failed — using defaults");
+        defaultConfig();
+    } else if (!validateConfig(cfg, err)) {
+        // Out-of-range values (e.g. pixelCount > MAX_PIXELS) would overrun the
+        // per-port buffers, so never run with them.
+        Serial.printf("Config invalid (%s) — using defaults\n", err.c_str());
+        defaultConfig();
+    }
 }
 
 // If the SD card has a /config.json, merge it over the current config (only
@@ -222,8 +230,17 @@ void loadConfigFromSD() {
     for (int i = 0; i < NUM_PORTS; i++)
         before[i] = { cfg.ports[i].pixelCount, cfg.ports[i].nullPixels, cfg.ports[i].grouping };
 
+    AppConfig prev = cfg;
     if (!jsonToConfig(json)) {
         Serial.println("SD: config.json parse failed — ignoring");
+        return;
+    }
+    // Same checks as POST /api/config: a hand-edited card file must not push
+    // e.g. pixelCount past MAX_PIXELS and overrun rawBuf.
+    String err;
+    if (!validateConfig(cfg, err)) {
+        Serial.printf("SD: config.json invalid (%s) — ignoring\n", err.c_str());
+        cfg = prev;
         return;
     }
 
