@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sb_show_builder/core/build_info.dart';
 import 'package:sb_show_builder/core/effects.dart';
 import 'package:sb_show_builder/core/render.dart';
 import 'package:sb_show_builder/core/show.dart';
@@ -246,6 +247,15 @@ void main() {
     expect('/sequences/$name.fseq'.length + 1, lessThanOrEqualTo(32));
     expect(safeFileName('a/b:c'), 'a_b_c');
     expect(safeFileName('   '), 'show');
+  });
+
+  test('exports are stamped with the build', () {
+    final h = fseqHeader(channels: 3, frames: 1, stepMs: 25);
+    expect(
+      ascii.decode(h.sublist(32), allowInvalid: false),
+      contains(generatorTag),
+    );
+    expect(jsonDecode(Show().toProjectJson())['generator'], generatorTag);
   });
 
   test('project file round-trips', () {

@@ -4,11 +4,10 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'build_info.dart';
 import 'effects.dart';
 import 'media.dart';
 import 'show.dart';
-
-const appName = 'SB Show Builder';
 
 /// Renders one model's effect frame after frame. Stateful effects (fire,
 /// meteor) need frames in order, so the preview and the export each keep their
@@ -70,7 +69,7 @@ Uint8List fseqHeader({
 }) {
   const varOffset = 32;
   final vars = BytesBuilder();
-  final body = [...utf8.encode(appName), 0];
+  final body = [...utf8.encode(generatorTag), 0]; // 'sp' = generating software
   final len = body.length + 4;
   vars.add([len & 0xFF, len >> 8, ...'sp'.codeUnits, ...body]);
   vars.add(Uint8List((4 - (varOffset + vars.length) % 4) % 4));

@@ -7,6 +7,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import '../models/wired_model.dart';
+import 'build_info.dart';
 import 'effects.dart';
 import 'media.dart';
 
@@ -242,6 +243,7 @@ class Show {
   String toProjectJson() => const JsonEncoder.withIndent(' ').convert({
     'format': projectFormat,
     'version': projectVersion,
+    'generator': generatorTag,
     'settings': settings.toJson(),
     'models': [for (final m in models) m.toJson()],
     'media': [for (final c in usedMedia) c.toJson()],

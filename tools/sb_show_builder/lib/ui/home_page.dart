@@ -6,6 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../app_state.dart';
+import '../core/build_info.dart';
 import '../core/effects.dart';
 import '../core/render.dart';
 import '../core/show.dart';
@@ -304,6 +305,26 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  void _about() => showAboutDialog(
+    context: context,
+    applicationName: appName,
+    applicationVersion: buildLabel,
+    applicationIcon: Image.asset('assets/icon/icon.png', width: 56, height: 56),
+    children: [
+      SelectableText(
+        [
+          'Branch/tag: ${buildRef.isEmpty ? 'local build' : buildRef}',
+          'Commit: ${gitSha.isEmpty ? 'not recorded (local build)' : gitSha}',
+          if (buildDate.isNotEmpty) 'Built: $buildDate (UTC)',
+          ?commitUrl,
+          '',
+          'Builds looping SD-card shows for the SB Pixel 16.',
+          repoUrl,
+        ].join('\n'),
+      ),
+    ],
+  );
+
   // ── build ──────────────────────────────────────────────────────────────────
 
   @override
@@ -315,6 +336,17 @@ class _HomePageState extends State<HomePage> {
           'SB Show Builder · ${state.projectName}${state.dirty ? ' *' : ''}',
         ),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.info_outline, size: 18),
+            label: Text(
+              buildLabel,
+              style: const TextStyle(
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+            style: TextButton.styleFrom(foregroundColor: Colors.white54),
+            onPressed: _about,
+          ),
           IconButton(
             tooltip: 'New project',
             icon: const Icon(Icons.note_add_outlined),
