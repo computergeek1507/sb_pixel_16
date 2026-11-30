@@ -1,10 +1,17 @@
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:web/web.dart' as web;
 
-const canWriteFolder = false;
+import 'card_folder.dart';
+
+export 'card_folder.dart';
+
+/// Chrome and Edge can write into a folder the user picks; other browsers
+/// download a ZIP instead.
+bool get canWriteFolder => (web.window as JSObject).has('showDirectoryPicker');
 
 Future<String?> saveBytes(
   String suggestedName,
@@ -26,17 +33,108 @@ Future<String?> saveBytes(
   return suggestedName;
 }
 
-Future<String?> pickFolder() async => null;
+/// Opens a folder for writing with the File System Access API. Returns null
+/// if the user cancels or the browser refuses.
+Future<CardFolder?> pickCardFolder() async {
+  if (!canWriteFolder) return null;
+  final opts = JSObject()
+    ..['mode'] = 'readwrite'.toJS
+    ..['id'] = 'sbcard'.toJS;
+  try {
+    final h = await (web.window as JSObject)
+        .callMethod<JSPromise<web.FileSystemDirectoryHandle>>(
+          'showDirectoryPicker'.toJS,
+          opts,
+        )
+        .toDart;
+    return _WebCard(h);
+  } catch (_) {
+    return null;
+  }
+}
 
-Future<List<String>> otherSequences(String root, String keep) async => [];
+class _WebCard implements CardFolder {
+  _WebCard(this.root);
+  final web.FileSystemDirectoryHandle root;
 
-Future<void> writeCard(
-  String root,
-  Map<String, Uint8List> files, {
-  List<String> delete = const [],
-}) => throw UnsupportedError(
-  'Writing a folder is not available in the browser; download the ZIP.',
-);
+  @override
+  String get label => root.name;
+
+  Future<web.FileSystemDirectoryHandle?> _dir(
+    web.FileSystemDirectoryHandle parent,
+    String name, {
+    bool create = false,
+  }) async {
+    try {
+      return await parent
+          .getDirectoryHandle(
+            name,
+            web.FileSystemGetDirectoryOptions(create: create),
+          )
+          .toDart;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<List<String>> otherSequences(String keep) async {
+    final seq = await _dir(root, 'sequences');
+    if (seq == null) return [];
+    final names = <String>[];
+    final it = (seq as JSObject).callMethod<JSObject>('values'.toJS);
+    while (true) {
+      final r = await it.callMethod<JSPromise<JSObject>>('next'.toJS).toDart;
+      if ((r['done'] as JSBoolean).toDart) break;
+      final e = r['value'] as web.FileSystemHandle;
+      final n = e.name;
+      if (e.kind == 'file' &&
+          n.toLowerCase().endsWith('.fseq') &&
+          n.toLowerCase() != keep.toLowerCase()) {
+        names.add(n);
+      }
+    }
+    return names;
+  }
+
+  @override
+  Future<void> write(
+    Map<String, Uint8List> files, {
+    List<String> delete = const [],
+  }) async {
+    if (delete.isNotEmpty) {
+      final seq = await _dir(root, 'sequences');
+      for (final name in delete) {
+        try {
+          await seq?.removeEntry(name).toDart;
+        } catch (_) {
+          // already gone
+        }
+      }
+    }
+    for (final MapEntry(:key, :value) in files.entries) {
+      final parts = key.split('/');
+      var dir = root;
+      for (final p in parts.take(parts.length - 1)) {
+        dir = (await _dir(dir, p, create: true))!;
+      }
+      final fh = await dir
+          .getFileHandle(parts.last, web.FileSystemGetFileOptions(create: true))
+          .toDart;
+      // The browser writes to a swap file and only replaces the target on close().
+      final w = await fh.createWritable().toDart;
+      try {
+        await w.write(value.toJS).toDart;
+        await w.close().toDart;
+      } catch (_) {
+        try {
+          await w.abort().toDart;
+        } catch (_) {}
+        rethrow;
+      }
+    }
+  }
+}
 
 Future<String?> storeGet(String key) async =>
     web.window.localStorage.getItem('sbshow.$key');

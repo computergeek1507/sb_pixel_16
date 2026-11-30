@@ -3,8 +3,12 @@ import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 
+import 'card_folder.dart';
+
+export 'card_folder.dart';
+
 /// True when the app can write straight into a folder (an SD card).
-const canWriteFolder = true;
+bool get canWriteFolder => true;
 
 /// Asks for a save location and writes [bytes] there. Returns the path, or
 /// null if the user cancelled.
@@ -25,39 +29,44 @@ Future<String?> saveBytes(
   return path;
 }
 
-Future<String?> pickFolder() =>
-    getDirectoryPath(confirmButtonText: 'Use this SD card');
-
-/// .fseq files in [root]/sequences other than [keep]; the controller would
-/// play these too.
-Future<List<String>> otherSequences(String root, String keep) async {
-  final dir = Directory('$root${Platform.pathSeparator}sequences');
-  if (!await dir.exists()) return [];
-  return [
-    await for (final e in dir.list())
-      if (e is File &&
-          e.path.toLowerCase().endsWith('.fseq') &&
-          e.uri.pathSegments.last.toLowerCase() != keep.toLowerCase())
-        e.uri.pathSegments.last,
-  ];
+Future<CardFolder?> pickCardFolder() async {
+  final path = await getDirectoryPath(confirmButtonText: 'Use this SD card');
+  return path == null ? null : _IoCard(path);
 }
 
-/// Writes card-relative [files] (paths use '/') under [root], deleting the
-/// sequence files named in [delete] first.
-Future<void> writeCard(
-  String root,
-  Map<String, Uint8List> files, {
-  List<String> delete = const [],
-}) async {
-  final sep = Platform.pathSeparator;
-  for (final name in delete) {
-    final f = File('$root${sep}sequences$sep$name');
-    if (await f.exists()) await f.delete();
+class _IoCard implements CardFolder {
+  _IoCard(this.label);
+  @override
+  final String label;
+  String get _sep => Platform.pathSeparator;
+
+  @override
+  Future<List<String>> otherSequences(String keep) async {
+    final dir = Directory('$label${_sep}sequences');
+    if (!await dir.exists()) return [];
+    return [
+      await for (final e in dir.list())
+        if (e is File &&
+            e.path.toLowerCase().endsWith('.fseq') &&
+            e.uri.pathSegments.last.toLowerCase() != keep.toLowerCase())
+          e.uri.pathSegments.last,
+    ];
   }
-  for (final MapEntry(:key, :value) in files.entries) {
-    final f = File('$root$sep${key.replaceAll('/', sep)}');
-    await f.parent.create(recursive: true);
-    await f.writeAsBytes(value, flush: true);
+
+  @override
+  Future<void> write(
+    Map<String, Uint8List> files, {
+    List<String> delete = const [],
+  }) async {
+    for (final name in delete) {
+      final f = File('$label${_sep}sequences$_sep$name');
+      if (await f.exists()) await f.delete();
+    }
+    for (final MapEntry(:key, :value) in files.entries) {
+      final f = File('$label$_sep${key.replaceAll('/', _sep)}');
+      await f.parent.create(recursive: true);
+      await f.writeAsBytes(value, flush: true);
+    }
   }
 }
 

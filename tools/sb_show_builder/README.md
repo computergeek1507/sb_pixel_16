@@ -31,8 +31,8 @@ network needed.
    right, bottom to top, or centre outwards). **Apply this effect to all
    models** copies one effect to every prop. Effects are timed so the loop
    repeats without a jump.
-4. **Export**: **Write to SD card…** (desktop) or **Save as ZIP…** (any
-   platform), then put the card in the controller.
+4. **Export**: **Write to SD card…** (desktop, Chrome, Edge) or **Save as
+   ZIP…** (anywhere), then put the card in the controller.
 
 The layout plays every effect live at the show's frame rate. Drag a model to
 move it, and scroll over the selected one to resize it.
@@ -101,7 +101,9 @@ Releases:
 
 ### Web build differences
 
-- There is no direct SD card write: use **Save as ZIP…** and unzip it to the
+- **Write to SD card…** works in Chrome and Edge, which can write into a folder
+  you pick (File System Access API). The browser asks for permission the
+  first time. In Firefox and Safari, use **Save as ZIP…** and unzip it to the
   card.
 - Video is not available. Images and GIFs work.
 - Vendor sites don't send CORS headers, so the vendor catalog goes through the

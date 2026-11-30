@@ -230,12 +230,12 @@ class _HomePageState extends State<HomePage> {
   Future<void> _exportToCard() async {
     final plan = state.plan;
     if (!_checkPlan(plan)) return;
-    final root = await io.pickFolder();
-    if (root == null) return;
+    final card = await io.pickCardFolder();
+    if (card == null) return;
 
     final keep = '${state.show.settings.fileName}.fseq';
     var delete = <String>[];
-    final others = await io.otherSequences(root, keep);
+    final others = await card.otherSequences(keep);
     if (others.isNotEmpty && mounted) {
       final choice = await showDialog<String>(
         context: context,
@@ -268,13 +268,16 @@ class _HomePageState extends State<HomePage> {
     final files = await _renderCard(plan);
     if (files == null) return;
     try {
-      await io.writeCard(root, files, delete: delete);
+      await card.write(files, delete: delete);
     } catch (e) {
       if (mounted) await _alert('Writing the card failed', '$e');
       return;
     }
     if (mounted) {
-      await _alert('SD card ready', _doneText(plan, 'Written to $root:'));
+      await _alert(
+        'SD card ready',
+        _doneText(plan, 'Written to ${card.label}:'),
+      );
     }
   }
 
