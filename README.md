@@ -2,6 +2,7 @@
 
 [![Build Firmware](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-firmware.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-firmware.yml)
 [![KiCad Export](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/kicad-export.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/kicad-export.yml)
+[![Build SB Show Builder](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-show-builder.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-show-builder.yml)
 
 A 16-port WS2812 pixel controller built on the **ESP32-P4**. It drives all 16 LED
 strips simultaneously using the ESP32-P4's PARLIO peripheral for glitch-free parallel
@@ -52,6 +53,7 @@ This repository contains both the open-source **hardware** (KiCad 10) and the
 │   ├── net_menu.h           two-button OLED network editor
 │   ├── data/                web UI source (packed into the LittleFS image)
 │   └── page_*.h             web UI pages + REST API handlers
+├── tools/sb_show_builder/   Flutter app: build a looping SD-card show
 ├── hardware/                KiCad 10 project (schematics, PCB, libraries)
 │   └── ESP32-P4_16.*        board design files
 └── LICENSE                  CC BY-NC 4.0 (firmware)
@@ -146,6 +148,15 @@ network connection required.
 - **Channel mapping:** frame channels map to ports by each port's **Start Ch.**, exactly
   like E1.31/DDP — so brightness, color order, and grouping all still apply.
 - The OLED and the web dashboard show the mounted card and the sequence now playing.
+
+### SB Show Builder (no xLights needed)
+
+[`tools/sb_show_builder`](tools/sb_show_builder) is a Flutter app (Windows/macOS/Linux/web)
+that builds a looping show for this controller: pick props from the xLights vendor catalog
+or local `.xmodel` files, assign ports, choose a WLED-style effect (or an image/GIF/video)
+per prop, and write `config.json` + `sequences/*.fseq` straight to the SD card.
+**Try it in the browser:** https://computergeek1507.github.io/sb_pixel_16/ (built from
+`main` by CI; Windows builds are on the **Actions** tab).
 
 ---
 

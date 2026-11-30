@@ -1,0 +1,137 @@
+name: Build SB Show Builder
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'tools/sb_show_builder/**'
+      - '.github/workflows/build-show-builder.yml'
+  pull_request:
+    paths:
+      - 'tools/sb_show_builder/**'
+      - '.github/workflows/build-show-builder.yml'
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.47.6'   # pubspec needs Dart ^3.13.5
+
+defaults:
+  run:
+    working-directory: tools/sb_show_builder
+
+jobs:
+  test:
+    name: Analyze & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+  windows:
+    name: Build Windows
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Build
+        run: flutter build windows --release
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBShowBuilder-windows
+          path: tools/sb_show_builder/build/windows/x64/runner/Release/
+          if-no-files-found: error
+
+  web:
+    name: Build Web
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      # Built for the site root. To host under a sub-path, add
+      # --base-href /that-path/ (with both slashes).
+      - name: Build
+        run: flutter build web --release
+
+      - name: Upload web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBShowBuilder-web
+          path: tools/sb_show_builder/build/web/
+          if-no-files-found: error
+
+  # Publishes the web app to https://<owner>.github.io/<repo>/ on pushes to
+  # main. One-time setup: repo Settings -> Pages -> Source: "GitHub Actions".
+  pages:
+    name: Deploy to GitHub Pages
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      # Pages serves project sites under /<repo>/, so the app needs that base path.
+      - name: Build
+        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: tools/sb_show_builder/build/web
+
+      - name: Deploy
+        id: deploy
+        uses: actions/deploy-pages@v4
