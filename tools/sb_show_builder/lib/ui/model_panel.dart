@@ -130,6 +130,11 @@ class ModelPanel extends StatelessWidget {
             color: m.capacity >= m.nodeCount ? null : Colors.orangeAccent,
           ),
         ),
+        _AddressInfo(
+          cp: state.plan.of(ctl),
+          model: m,
+          player: state.show.settings.target == ExportTarget.player,
+        ),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -539,6 +544,78 @@ class _ShapeSectionState extends State<_ShapeSection> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
+    );
+  }
+}
+
+/// Read-only: where the model's ports sit in the controller's input (E1.31
+/// universe:channel or DDP channels), as the setup sheet lists them.
+class _AddressInfo extends StatelessWidget {
+  const _AddressInfo({
+    required this.cp,
+    required this.model,
+    required this.player,
+  });
+  final ControllerPlan cp;
+  final LayoutModel model;
+  final bool player;
+
+  static const _maxLines = 6;
+
+  @override
+  Widget build(BuildContext context) {
+    final slots = [
+      for (final s in cp.slots)
+        if (s.model?.id == model.id) s,
+    ];
+    if (slots.isEmpty) return const SizedBox.shrink();
+    final e131 = player && !cp.ddp;
+    final c = cp.controller;
+    final dest = cp.multicast ? 'multicast' : (c.ip.isEmpty ? 'no IP' : c.ip);
+    final head = !player
+        ? 'Channels on the card'
+        : e131
+        ? 'E1.31 to $dest, ${cp.universeSize} ch/universe'
+        : 'DDP to $dest';
+    String where(PortSlot s) {
+      final n = s.pixelCount * 3;
+      if (e131) {
+        final (u0, c0) = cp.universeOf(s.startChannel);
+        final (u1, c1) = cp.universeOf(s.startChannel + n - 1);
+        return '$u0:$c0 – $u1:$c1';
+      }
+      final first = cp.controllerChannel(s);
+      return 'ch $first – ${first + n - 1}';
+    }
+
+    final shown = slots.length > _maxLines
+        ? [...slots.take(_maxLines - 1), slots.last]
+        : slots;
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      fontSize: 11,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: DefaultTextStyle.merge(
+        style: style,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(head),
+            for (final (i, s) in shown.indexed) ...[
+              if (slots.length > _maxLines && i == shown.length - 1)
+                Text('  … ${slots.length - _maxLines} more'),
+              Text(
+                '  Port ${s.port}  ${where(s)}',
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

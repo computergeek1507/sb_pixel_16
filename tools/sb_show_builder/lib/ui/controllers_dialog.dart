@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../core/controllers.dart';
 import '../core/show.dart';
+import 'setup_sheet_dialog.dart';
 
 /// Add, rename and remove controllers; set each one's type, IP and how the
 /// SB Player feeds it (E1.31 or DDP); and the SB Player's own IP.
@@ -96,6 +97,20 @@ class _ControllersDialog extends StatelessWidget {
                   controller: c,
                   player: player,
                   summary: summary(c),
+                  universeStart: plan.of(c).universeStart,
+                  onSheet: player && plan.of(c).used
+                      ? () => showSetupSheetDialog(
+                          context,
+                          cp: plan.of(c),
+                          fileName: controllerFileNames(plan)[plan.of(c)]!,
+                          sequence: show.settings.fileName,
+                        )
+                      : null,
+                  sheetTip: !player
+                      ? 'Setup sheets are for Card for SB Player'
+                      : plan.of(c).used
+                      ? 'Setup sheet'
+                      : 'No models on this controller',
                   needsIp:
                       player &&
                       plan.of(c).used &&
@@ -144,6 +159,9 @@ class _ControllerRow extends StatelessWidget {
     required this.controller,
     required this.player,
     required this.summary,
+    required this.universeStart,
+    required this.onSheet,
+    required this.sheetTip,
     required this.needsIp,
     required this.edit,
     required this.onRemove,
@@ -151,7 +169,11 @@ class _ControllerRow extends StatelessWidget {
   });
   final Controller controller;
   final bool player, needsIp;
-  final String summary, removeTip;
+  final String summary, removeTip, sheetTip;
+  final VoidCallback? onSheet;
+
+  /// Start universe in the plan: the automatic one when none is set.
+  final int universeStart;
   final void Function(VoidCallback) edit;
   final VoidCallback? onRemove;
 
@@ -229,6 +251,11 @@ class _ControllerRow extends StatelessWidget {
               ),
             ),
             IconButton(
+              tooltip: sheetTip,
+              icon: const Icon(Icons.description_outlined),
+              onPressed: onSheet,
+            ),
+            IconButton(
               tooltip: removeTip,
               icon: const Icon(Icons.delete_outline),
               onPressed: onRemove,
@@ -237,7 +264,9 @@ class _ControllerRow extends StatelessWidget {
         ),
         if (player || model.custom) ...[
           const SizedBox(height: 8),
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 8,
             children: [
               if (player) ...[
                 Text('Input  ', style: small),
@@ -257,6 +286,72 @@ class _ControllerRow extends StatelessWidget {
                   onSelectionChanged: (v) => edit(() => c.protocol = v.first),
                 ),
                 const SizedBox(width: 16),
+                if (c.protocol == InputProtocol.e131) ...[
+                  SizedBox(
+                    width: 120,
+                    child: TextFormField(
+                      key: ValueKey('uni${c.id}'),
+                      initialValue: c.universeStart?.toString() ?? '',
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: 'Start universe',
+                        hintText: '$universeStart',
+                        helperText: c.universeStart == null ? 'Auto' : null,
+                        isDense: true,
+                      ),
+                      onChanged: (v) {
+                        final t = v.trim();
+                        final n = int.tryParse(t);
+                        if (t.isEmpty) {
+                          edit(() => c.universeStart = null);
+                        } else if (n != null &&
+                            n >= 1 &&
+                            n <= maxE131Universe) {
+                          edit(() => c.universeStart = n);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 110,
+                    child: TextFormField(
+                      key: ValueKey('unisize${c.id}'),
+                      initialValue: '${c.universeSize}',
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Universe size',
+                        helperText: '1-512',
+                        isDense: true,
+                      ),
+                      onChanged: (v) {
+                        final n = int.tryParse(v.trim());
+                        if (n != null && n >= 1 && n <= maxE131UniverseSize) {
+                          edit(() => c.universeSize = n);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Tooltip(
+                    message:
+                        'Start every port on its own universe, at channel 1. '
+                        "The setup sheet lists each port's universes.",
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Checkbox(
+                          value: c.universePerPort,
+                          visualDensity: VisualDensity.compact,
+                          onChanged: (v) =>
+                              edit(() => c.universePerPort = v ?? false),
+                        ),
+                        Text('Universe per port', style: small),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                ],
               ],
               if (model.custom) ...[
                 SizedBox(

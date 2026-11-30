@@ -93,10 +93,19 @@ and inside each one its used ports end to end. Controllers with no models are
 left out. Each used controller needs its own IP, and no two can share one. The
 player has 8 E1.31 and 8 DDP outputs, so up to 8 controllers of each.
 
-- **E1.31**: each controller gets its own run of universes, 510 channels each,
-  numbered on from the previous E1.31 controller. Its ports count from its own
-  first channel (universe start, channel 1). The SB Pixel 16 does not join
-  multicast groups, so everything is unicast.
+- **E1.31**: each controller gets its own run of universes. Set its **Start
+  universe** and **Universe size** (1-512, default 510) in **Controllers…**;
+  with the start left blank it numbers on from the previous E1.31 controller
+  (the first starts at 1). Its ports count from its own first channel
+  (start universe, channel 1). Two controllers may share universes only when
+  each has its own IP (you get a warning); with multicast that is an error.
+  The SB Pixel 16 does not join multicast groups, so it always needs its IP.
+  Other controllers on E1.31 with no IP are sent multicast.
+  Tick **Universe per port** on a controller to start each of its used
+  ports on a new universe, at channel 1. The channels left between ports are
+  sent as unused (black) in the sequence, and the setup sheet gets a
+  "Universe per port" table (start universe, universes and channels for each
+  port) for controllers that are set up that way.
 - **DDP**: the player sends offsets counted from the start of the FSEQ frame,
   so a DDP controller numbers its channels from its place in the frame (what
   xLights calls "keep channel numbers"). DDP needs SB Player firmware with the

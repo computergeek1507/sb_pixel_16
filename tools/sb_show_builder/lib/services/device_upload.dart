@@ -347,7 +347,7 @@ class FalconV4Device extends HttpDevice {
           'A': [
             {
               'u': cp.universeStart,
-              'c': e131UniverseSize,
+              'c': cp.universeSize,
               'uc': cp.universeCount,
               'p': 0,
             },
@@ -422,7 +422,7 @@ Map<String, dynamic> geniusConfig(
       {
         'start_universe': cp.universeStart,
         'number_of_universes': cp.universeCount,
-        'channels_per_universe': e131UniverseSize,
+        'channels_per_universe': cp.universeSize,
         'start_channel': 1,
       },
     ];

@@ -308,6 +308,9 @@ class Controller {
     this.protocol = InputProtocol.e131,
     this.customPorts = 16,
     this.customMaxPixels = 680,
+    this.universeStart,
+    this.universeSize = e131UniverseSize,
+    this.universePerPort = false,
   }) : id = id ?? newId();
   final String id;
   String name;
@@ -321,6 +324,17 @@ class Controller {
 
   /// Used when the model is [ControllerModel.custom].
   int customPorts, customMaxPixels;
+
+  /// First E1.31 universe; null numbers it on from the previous E1.31
+  /// controller (the first one starts at 1).
+  int? universeStart;
+
+  /// Channels per E1.31 universe, 1-512.
+  int universeSize;
+
+  /// E1.31: every used port starts on its own universe, at channel 1. The
+  /// channels between ports are left unused in the sequence.
+  bool universePerPort;
 
   ControllerModel get model => controllerModelById(modelId);
   bool get isSbPixel16 => model.id == sbPixel16Id;
@@ -342,6 +356,9 @@ class Controller {
     'protocol': protocol.name,
     if (model.custom) 'ports': customPorts,
     if (model.custom) 'maxPixels': customMaxPixels,
+    if (universeStart != null) 'universeStart': universeStart,
+    if (universeSize != e131UniverseSize) 'universeSize': universeSize,
+    if (universePerPort) 'universePerPort': true,
   };
   factory Controller.fromJson(Map<String, dynamic> j) => Controller(
     id: j['id'] as String?,
@@ -357,6 +374,15 @@ class Controller {
       1,
       maxCustomPixels,
     ),
+    universeStart: (j['universeStart'] as num?)?.toInt().clamp(
+      1,
+      maxE131Universe,
+    ),
+    universeSize: (j['universeSize'] as num? ?? e131UniverseSize).toInt().clamp(
+      1,
+      maxE131UniverseSize,
+    ),
+    universePerPort: j['universePerPort'] as bool? ?? false,
   );
 }
 
@@ -584,7 +610,11 @@ class ControllerPlan {
   /// that joins multicast groups (not an SB Pixel 16) with no IP set.
   bool get multicast =>
       !ddp && controller.canMulticast && controller.ip.trim().isEmpty;
-  int get universeCount => ddp ? 0 : (channels / e131UniverseSize).ceil();
+  int get universeSize => controller.universeSize;
+
+  /// Each used port starts a new universe (E1.31 on an SB Player card).
+  bool universePerPort = false;
+  int get universeCount => ddp ? 0 : (channels / universeSize).ceil();
   int get universeEnd => universeStart + universeCount - 1;
   bool get used => channels > 0;
 
@@ -600,8 +630,8 @@ class ControllerPlan {
 
   /// Universe and 1-based channel in it of a controller channel (E1.31).
   (int, int) universeOf(int channel) => (
-    universeStart + (channel - 1) ~/ e131UniverseSize,
-    (channel - 1) % e131UniverseSize + 1,
+    universeStart + (channel - 1) ~/ universeSize,
+    (channel - 1) % universeSize + 1,
   );
 }
 
@@ -684,9 +714,12 @@ PortPlan planPorts(Show show) {
   for (final cp in plans) {
     var local = 0;
     final max = cp.controller.maxPixelsPerPort;
+    cp.universePerPort = player && !cp.ddp && cp.controller.universePerPort;
+    final size = cp.universeSize;
     for (final s in cp.slots) {
       final m = s.model;
       if (m == null) continue;
+      if (cp.universePerPort) local = (local + size - 1) ~/ size * size;
       s
         ..pixelCount = m.pixelsPerPort.clamp(1, max)
         ..startChannel = local + 1
@@ -700,10 +733,12 @@ PortPlan planPorts(Show show) {
     }
     cp
       ..channelStart = ch
-      ..channels = local
-      ..universeStart = universe;
+      ..channels = local;
     ch += local;
-    universe += cp.universeCount;
+    if (!cp.ddp) {
+      cp.universeStart = cp.controller.universeStart ?? universe;
+      universe = cp.universeStart + cp.universeCount;
+    }
   }
 
   final used = plans.where((p) => p.used).toList();
@@ -737,6 +772,39 @@ PortPlan planPorts(Show show) {
         errors.add('${seen[c.ip]} and ${c.name} have the same IP, ${c.ip}.');
       } else {
         seen[c.ip] = c.name;
+      }
+    }
+    final e131 = used.where((p) => !p.ddp).toList();
+    for (final cp in e131) {
+      if (cp.universeEnd > maxE131Universe) {
+        errors.add(
+          '${cp.controller.name} would need universes up to '
+          '${cp.universeEnd}; E1.31 stops at $maxE131Universe.',
+        );
+      }
+    }
+    for (var i = 0; i < e131.length; i++) {
+      for (var j = i + 1; j < e131.length; j++) {
+        final a = e131[i], b = e131[j];
+        if (a.universeStart > b.universeEnd ||
+            b.universeStart > a.universeEnd) {
+          continue;
+        }
+        final names =
+            '${a.controller.name} '
+            '(${a.universeStart}-${a.universeEnd}) and ${b.controller.name} '
+            '(${b.universeStart}-${b.universeEnd})';
+        if (a.multicast || b.multicast) {
+          errors.add(
+            '$names share universes, and multicast sends them to everyone. '
+            'Change a start universe in Controllers…, or set their IPs.',
+          );
+        } else {
+          warnings.add(
+            '$names share universes. That works because each is sent to its '
+            'own IP, but other E1.31 senders on the network would mix them.',
+          );
+        }
       }
     }
     for (final ddp in [false, true]) {
@@ -808,6 +876,8 @@ const e131UniverseStart = 1;
 /// 170 RGB pixels per universe, the SB Pixel 16's default universe size, so
 /// no pixel is split across two universes.
 const e131UniverseSize = 510;
+const maxE131UniverseSize = 512;
+const maxE131Universe = 63999;
 
 /// FAT-safe, unique (ignoring case) file name for each used controller.
 Map<ControllerPlan, String> controllerFileNames(PortPlan plan) {
@@ -848,7 +918,7 @@ String buildControllerNetConfigJson(ControllerPlan cp) =>
     const JsonEncoder.withIndent('  ').convert({
       'protocol': cp.ddp ? protoDdp : protoE131,
       if (!cp.ddp) 'universeStart': cp.universeStart,
-      if (!cp.ddp) 'universeSize': e131UniverseSize,
+      if (!cp.ddp) 'universeSize': cp.universeSize,
       'ports': [for (final s in cp.slots) s.toConfigJson(cp.inputBase)],
     });
 
@@ -862,7 +932,7 @@ String buildPlayerOutputsJson(PortPlan plan) =>
           {
             'enabled': true,
             'universe_start': cp.universeStart,
-            'universe_size': e131UniverseSize,
+            'universe_size': cp.universeSize,
             'channel_start': cp.channelStart,
             'channel_count': cp.channels,
             'multicast': cp.multicast,

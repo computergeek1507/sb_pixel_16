@@ -52,7 +52,7 @@ String buildSetupSheet(ControllerPlan cp, {required String sequence}) {
       'Universes         ${cp.universeStart}$last '
       '(${cp.universeCount} universe${cp.universeCount == 1 ? '' : 's'})',
     );
-    line('Channels/universe $e131UniverseSize');
+    line('Channels/universe ${cp.universeSize}');
     line(
       'Start channel     1 (the first channel of universe ${cp.universeStart})',
     );
@@ -93,20 +93,33 @@ String buildSetupSheet(ControllerPlan cp, {required String sequence}) {
       '${s.nullPixels}',
     ]);
   }
-  final widths = [
-    for (var i = 0; i < rows.first.length; i++)
-      rows.map((r) => r[i].length).reduce((a, b) => a > b ? a : b),
-  ];
-  for (final (n, r) in rows.indexed) {
-    line(
-      [
-        for (final (i, v) in r.indexed)
-          i == r.length - 1 ? v : v.padRight(widths[i] + 2),
-      ].join().trimRight(),
-    );
-    if (n == 0) line([for (final w in widths) '-' * w].join('  '));
-  }
+  _table(rows, line);
   line();
+  if (cp.universePerPort) {
+    line('Universe per port');
+    line('-----------------');
+    line('Each port starts on its own universe, at channel 1. On a controller');
+    line('that takes a universe per port, enter these:');
+    line();
+    final u = <List<String>>[
+      ['Port', 'Model', 'Start universe', 'Universes', 'Channels'],
+    ];
+    for (final s in cp.slots) {
+      if (s.model == null) continue;
+      final n = s.pixelCount * 3;
+      final (first, _) = cp.universeOf(s.startChannel);
+      final (last, _) = cp.universeOf(s.startChannel + n - 1);
+      u.add([
+        '${s.port}',
+        s.model!.name,
+        '$first',
+        last > first ? '$first-$last (${last - first + 1})' : '$first (1)',
+        '$n',
+      ]);
+    }
+    _table(u, line);
+    line();
+  }
   if (unused.isNotEmpty) {
     line(
       'Unused ports: ${_ranges(unused)}. Set them to 0 pixels or leave them off.',
@@ -153,4 +166,21 @@ String _ranges(List<int> ports) {
     i = j + 1;
   }
   return out.join(', ');
+}
+
+/// Writes [rows] as a text table; the first row is the header.
+void _table(List<List<String>> rows, void Function([String]) line) {
+  final widths = [
+    for (var i = 0; i < rows.first.length; i++)
+      rows.map((r) => r[i].length).reduce((a, b) => a > b ? a : b),
+  ];
+  for (final (n, r) in rows.indexed) {
+    line(
+      [
+        for (final (i, v) in r.indexed)
+          i == r.length - 1 ? v : v.padRight(widths[i] + 2),
+      ].join().trimRight(),
+    );
+    if (n == 0) line([for (final w in widths) '-' * w].join('  '));
+  }
 }

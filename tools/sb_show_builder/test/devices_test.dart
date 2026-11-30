@@ -229,6 +229,111 @@ void main() {
     });
   });
 
+  group('start universe and universe size', () {
+    test('set per controller; auto ones number on', () {
+      final show = mixedShow();
+      final [g, r, y] = show.controllers;
+      r.protocol = InputProtocol.e131;
+      g
+        ..universeStart = 100
+        ..universeSize = 512;
+      final plan = planPorts(show);
+      expect(plan.ok, isTrue, reason: '${plan.errors}');
+      final [pg, pr, py] = plan.controllers;
+      expect(pg.universeStart, 100);
+      expect(pg.universeCount, 3, reason: '1290 ch / 512');
+      expect(pr.universeStart, 103, reason: 'auto: right after Garage');
+      expect(py.universeStart, 103 + 10, reason: '4800 ch / 510 = 10');
+      expect(pg.universeOf(513), (101, 1));
+
+      final out = jsonDecode(buildPlayerOutputsJson(plan))['e131'] as List;
+      expect(out[0]['universe_start'], 100);
+      expect(out[0]['universe_size'], 512);
+      expect(out[1]['universe_size'], 510);
+      final cfg = jsonDecode(buildControllerNetConfigJson(pg));
+      expect(cfg['universeStart'], 100);
+      expect(cfg['universeSize'], 512);
+      expect(
+        buildSetupSheet(pg, sequence: 's'),
+        contains('Channels/universe 512'),
+      );
+      expect(falconV4Strings(pr, 1, const [])[1], containsPair('u', 103 + 4));
+
+      final back = Show.fromProjectJson(show.toProjectJson()).controllers;
+      expect([back[0].universeStart, back[0].universeSize], [100, 512]);
+      expect([back[1].universeStart, back[1].universeSize], [null, 510]);
+    });
+
+    test('universe per port starts each port on channel 1', () {
+      final show = mixedShow();
+      show.controllers[0].universePerPort = true; // Garage: A 2x200, B 30
+      final plan = planPorts(show);
+      expect(plan.ok, isTrue, reason: '${plan.errors}');
+      final g = plan.controllers[0];
+      final starts = {
+        for (final s in g.slots)
+          if (s.model != null) s.port: g.universeOf(s.startChannel),
+      };
+      expect(starts, {2: (1, 1), 3: (3, 1), 5: (5, 1)});
+      expect(g.channels, 2040 + 90, reason: 'gaps padded');
+      expect(g.universeCount, 5);
+      expect(plan.controllers[1].channelStart, 2130);
+      expect(plan.controllers[2].universeStart, 6);
+      // Frame channels follow the padding: A's node 201 is port 3, pixel 1.
+      final a = show.models[0];
+      expect(plan.channelOf[a.id]![200], 1020);
+      expect(plan.channelOf[a.id]![199], 597);
+      final cfg = jsonDecode(buildControllerNetConfigJson(g));
+      final ports = (cfg['ports'] as List).cast<Map>();
+      expect([for (final p in ports) p['startChannel']].sublist(1, 5), [
+        1,
+        1021,
+        2131,
+        2041,
+      ]);
+
+      final sheet = buildSetupSheet(g, sequence: 's');
+      expect(sheet, contains('Universe per port'));
+      expect(sheet, matches(RegExp(r'\n3\s+A\s+3\s+3-4 \(2\)\s+600\n')));
+      expect(sheet, matches(RegExp(r'\n5\s+B\s+5\s+5 \(1\)\s+90\n')));
+      expect(
+        buildSetupSheet(plan.controllers[2], sequence: 's'),
+        isNot(contains('Universe per port')),
+      );
+
+      // Saved with the project; ignored on an SB Pixel 16 card.
+      final back = Show.fromProjectJson(show.toProjectJson());
+      expect(back.controllers[0].universePerPort, isTrue);
+      final solo = Show(
+        controllers: [Controller(universePerPort: true)],
+        models: [
+          strip(400, 'X')
+            ..portCount = 2
+            ..pixelsPerPort = 200,
+        ],
+      );
+      final sp = planPorts(solo).controllers.single;
+      expect(sp.universePerPort, isFalse);
+      expect(sp.slots[1].startChannel, 601);
+    });
+
+    test('overlapping universes: warning on unicast, error on multicast', () {
+      final show = mixedShow();
+      final [g, _, y] = show.controllers;
+      y.universeStart = 2; // Garage is 1-3
+      var plan = planPorts(show);
+      expect(plan.ok, isTrue);
+      expect(plan.warnings.join(), contains('share universes'));
+      y.ip = ''; // Genius on multicast
+      plan = planPorts(show);
+      expect(plan.errors.single, contains('share universes'));
+      y.universeStart = 4;
+      expect(planPorts(show).ok, isTrue);
+      g.universeStart = maxE131Universe - 1;
+      expect(planPorts(show).errors.single, contains('stops at 63999'));
+    });
+  });
+
   group('setup sheet', () {
     test('E1.31 sheet lists universes and each port', () {
       final plan = planPorts(mixedShow());
