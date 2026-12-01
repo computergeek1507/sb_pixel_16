@@ -10,20 +10,20 @@ void get_status(AsyncWebServerRequest *request) {
         "{\"fps\":%lu,\"e131Packets\":%lu,\"ddpPackets\":%lu"
         ",\"protocol\":\"%s\""
         ",\"vin1_mv\":%lu,\"vin2_mv\":%lu"
-        ",\"testMode\":%u"
+        ",\"testMode\":%u,\"testPort\":%u,\"testColor\":\"%06lX\""
         ",\"sdMounted\":%s,\"sdSizeMB\":%lu,\"fseqCount\":%u"
         ",\"fseqName\":\"%s\",\"fseqFrame\":%lu,\"fseqFrames\":%lu"
         ",\"version\":\"%s\",\"build\":%u,\"buildDate\":\"%s\""
         ",\"parlioOk\":%s,\"menuActive\":%s,\"b1HeldMs\":%lu"
         ",\"otaMode\":%u,\"otaFlashMs\":%lu,\"freePsram\":%lu,\"psramSize\":%lu"
-        ",\"sdError\":\"%s\"}",
+        ",\"sdError\":\"%s\",\"sdFormat\":\"%s\"}",
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
         (unsigned long)g_ddpPackets,
         proto,
         (unsigned long)g_vin1_mv,
         (unsigned long)g_vin2_mv,
-        g_testMode,
+        g_testMode, g_testSinglePort + 1u, (unsigned long)g_testColor,
         g_sdMounted ? "true" : "false",
         (unsigned long)g_sdSizeMB,
         g_fseqCount,
@@ -38,6 +38,9 @@ void get_status(AsyncWebServerRequest *request) {
         (unsigned long)g_otaFlashMs,
         (unsigned long)ESP.getFreePsram(),
         (unsigned long)ESP.getPsramSize(),
-        g_sdError);
+        g_sdError,
+        g_sdFormatState == SDFMT_RUNNING ? "running"
+          : g_sdFormatState == SDFMT_OK  ? "ok"
+          : g_sdFormatState == SDFMT_FAILED ? "failed" : "idle");
     request->send(200, "application/json", buf);
 }

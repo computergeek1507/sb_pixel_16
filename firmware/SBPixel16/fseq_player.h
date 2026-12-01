@@ -9,49 +9,126 @@
 // Only compression type 0 (uncompressed) is supported; compressed files are
 // skipped. Reference: FPP/xLights FSEQ v2 file format.
 
-#include <SD_MMC.h>
 #include "esp_heap_caps.h"
 #include "SBPixel16.h"
+#include "sd_card.h"
 
 #define FSEQ_MAX_FILES   64
 #define FSEQ_MAX_RANGES  32
 #define FSEQ_MAX_FRAME   262144u   // cap on per-frame bytes we will buffer
 
+struct FseqRange { uint32_t start; uint32_t len; };
+
+// What an FSEQ file's header says, and whether this player can play it.
+struct FseqInfo {
+    uint32_t    dataStart  = 0;
+    uint32_t    channels   = 0;
+    uint32_t    frameCount = 0;
+    uint32_t    frameSize  = 0;     // bytes per frame on disk (sum of ranges)
+    uint8_t     stepMs     = 25;
+    uint8_t     compression = 0;    // 0 none, 1 zstd, 2 zlib
+    uint8_t     rangeCount = 0;
+    FseqRange   ranges[FSEQ_MAX_RANGES];
+    const char *problem    = nullptr;   // why it can't play; nullptr = playable
+};
+
 class FseqPlayer {
 public:
-    // Mount the card (variant auto-config: SLOT-0 IOMUX, on-chip LDO ch4, power
-    // pin GPIO45) and scan the sequence folder. Safe to call repeatedly — runs
+    // Read [f]'s header (and sparse range table) into [info]. Returns true when
+    // the file is playable; otherwise info.problem says why. Moves the file
+    // position.
+    static bool describe(File &f, FseqInfo &info) {
+        info = FseqInfo();
+        uint8_t h[32];
+        f.seek(0);
+        if (f.read(h, 32) != 32 || h[0] != 'P' || h[1] != 'S' || h[2] != 'E' || h[3] != 'Q') {
+            info.problem = "not an FSEQ file"; return false;
+        }
+        if (h[7] != 2) { info.problem = "FSEQ v1 (export as v2)"; return false; }
+
+        info.dataStart   = rd16(h + 4);
+        info.channels    = rd32(h + 10);
+        info.frameCount  = rd32(h + 14);
+        info.stepMs      = h[18] ? h[18] : 25;
+        info.compression = h[20] & 0x0F;
+        uint16_t compBlocks = (uint16_t)(((h[20] & 0xF0) << 4) | h[21]);
+        uint8_t  numRanges  = h[22];
+
+        if (info.compression != 0) {
+            info.problem = info.compression == 1 ? "zstd compressed (export uncompressed)"
+                                                 : "compressed (export uncompressed)";
+            return false;
+        }
+        if (info.frameCount == 0 || info.channels == 0) { info.problem = "empty"; return false; }
+        if (numRanges > FSEQ_MAX_RANGES) { info.problem = "too many sparse ranges"; return false; }
+
+        // Sparse range table follows the compression block index.
+        if (numRanges == 0) {
+            info.ranges[0]  = { 0, info.channels };   // full frame = one implicit range
+            info.rangeCount = 1;
+            info.frameSize  = info.channels;
+        } else {
+            f.seek(32u + (uint32_t)compBlocks * 8u);
+            uint8_t rb[6];
+            for (int i = 0; i < numRanges; i++) {
+                if (f.read(rb, 6) != 6) { info.problem = "truncated header"; return false; }
+                info.ranges[info.rangeCount++] = { rd24(rb), rd24(rb + 3) };
+                info.frameSize += rd24(rb + 3);
+            }
+        }
+        if (info.frameSize == 0 || info.frameSize > FSEQ_MAX_FRAME) {
+            info.problem = "frame too large"; return false;
+        }
+        if ((uint64_t)info.dataStart + (uint64_t)info.frameCount * info.frameSize > f.size()) {
+            info.problem = "file shorter than its frames"; return false;
+        }
+        return true;
+    }
+
+    // Mount the card (SLOT-0 IOMUX, on-chip LDO ch4, power pin GPIO45 — see
+    // sd_card.h) and scan the sequence folder. Safe to call repeatedly — runs
     // once. Call at boot AFTER setupParlio() so PARLIO gets its DMA first; early
     // mount is what works on this board.
     bool begin() {
         if (_begun) return _mounted;
         _begun = true;
-        // The esp32p4 Arduino variant already defines the SD slot (SLOT-0 IOMUX),
-        // the on-chip LDO power channel (4) and the card power pin (GPIO45, active
-        // LOW). Let SD_MMC.begin() apply all of that — do NOT call setPins()
-        // (SLOT-0 uses fixed IOMUX pins and setPins would fight it).
-        const char *how = "fail";
-        bool ok = SD_MMC.begin("/sdcard", false, false, SDMMC_FREQ_DEFAULT);  // 4-bit 20MHz
-        if (ok) how = "4bit";
-        if (!ok) { SD_MMC.end(); delay(10);
-                   ok = SD_MMC.begin("/sdcard", true, false, SDMMC_FREQ_DEFAULT);   // 1-bit
-                   if (ok) how = "1bit"; }
+        SDCard.mount();
+        return afterMount();
+    }
 
-        strncpy(g_sdError, how, sizeof(g_sdError) - 1);
-        g_sdError[sizeof(g_sdError) - 1] = 0;
+    // Erase the card and create a fresh FAT32 filesystem, then remount and
+    // rescan (an empty card has no sequences). Closes the playing file first;
+    // the caller must make sure no other file on the card is open.
+    bool formatCard() {
+        stop();
+        Serial.println("SD: formatting as FAT32...");
+        uint32_t t0 = millis();
+        bool ok = SDCard.format();
+        Serial.printf("SD: format %s (0x%x) in %lu ms\n", ok ? "done" : "FAILED",
+                      (unsigned)SDCard.lastError(), (unsigned long)(millis() - t0));
+        _begun = true;
+        afterMount();
+        return ok;
+    }
 
-        if (!ok) {
-            Serial.println("SD: mount failed");
-            _mounted = false; g_sdMounted = false;
-            return false;
-        }
-        _mounted    = true;
-        g_sdMounted = true;
-        g_sdSizeMB  = (uint32_t)(SD_MMC.cardSize() / (1024ULL * 1024ULL));
-        Serial.printf("SD: mounted (%s), %lu MB\n", how, (unsigned long)g_sdSizeMB);
+    // Delete [path] from the card and rescan the playlist. A file must be
+    // closed before FatFs deletes it, so if it's the one playing, playback
+    // stops first (and restarts at the top of the list); otherwise the current
+    // sequence keeps playing. Call from loop(), not the web task.
+    bool deleteFile(const String &path) {
+        if (!_mounted) return false;
+        bool playing = _file && _curFile >= 0 && _files[_curFile] == path;
+        String keep  = (!playing && _curFile >= 0) ? _files[_curFile] : String();
+        if (playing) stop();
+
+        bool ok = SDCard.remove(path);
+        Serial.printf("SD: delete %s %s\n", path.c_str(), ok ? "done" : "FAILED");
 
         scanPlaylist();
-        return true;
+        _curFile = -1;                       // re-find the current file's new index
+        for (int i = 0; i < _fileCount; i++)
+            if (_files[i] == keep) { _curFile = i; break; }
+        return ok;
     }
 
     // Called from loop() when in FSEQ mode. Advances/scatters frames on the
@@ -87,14 +164,50 @@ private:
     uint32_t _lastFrameMs = 0;
     bool     _started    = false;
 
-    struct Range { uint32_t start; uint32_t len; };
-    Range    _ranges[FSEQ_MAX_RANGES];
+    FseqRange _ranges[FSEQ_MAX_RANGES];
     int      _rangeCount = 0;
 
     uint8_t *_frameBuf = nullptr;
     size_t   _frameCap = 0;
 
     // ── helpers ───────────────────────────────────────────────────────────────
+
+    // Close the playing file and forget the playlist.
+    void stop() {
+        if (_file) _file.close();
+        _fileCount = 0; _curFile = -1; _started = false;
+        g_fseqCount = 0; g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+    }
+
+    // Publish the mount result to the status globals; scan if mounted.
+    bool afterMount() {
+        const char *s;
+        char hex[24];
+        switch (SDCard.state()) {
+            case SD_MOUNTED:     s = SDCard.oneBit() ? "1bit" : "4bit"; break;
+            case SD_NO_CARD:     s = "no card";     break;
+            case SD_UNFORMATTED: s = "unformatted"; break;
+            case SD_ERROR:
+                snprintf(hex, sizeof(hex), "err 0x%x", (unsigned)SDCard.lastError());
+                s = hex; break;
+            default:             s = "not mounted"; break;
+        }
+        strncpy(g_sdError, s, sizeof(g_sdError) - 1);
+        g_sdError[sizeof(g_sdError) - 1] = 0;
+
+        _mounted    = SDCard.mounted();
+        g_sdMounted = _mounted;
+        g_sdSizeMB  = (uint32_t)(SDCard.cardSize() / (1024ULL * 1024ULL));
+        if (!_mounted) {
+            Serial.printf("SD: mount failed (%s)%s\n", s,
+                          SDCard.state() == SD_UNFORMATTED ? " — card must be FAT32" : "");
+            return false;
+        }
+        Serial.printf("SD: mounted (%s), %lu MB\n", s, (unsigned long)g_sdSizeMB);
+        scanPlaylist();
+        return true;
+    }
+
     static uint16_t rd16(const uint8_t *p) { return p[0] | (p[1] << 8); }
     static uint32_t rd24(const uint8_t *p) { return p[0] | (p[1] << 8) | ((uint32_t)p[2] << 16); }
     static uint32_t rd32(const uint8_t *p) {
@@ -103,8 +216,8 @@ private:
 
     void scanPlaylist() {
         _fileCount = 0;
-        File dir = SD_MMC.open(FSEQ_DIR);
-        if (!dir || !dir.isDirectory()) { if (dir) dir.close(); dir = SD_MMC.open("/"); }
+        File dir = SDCard.open(FSEQ_DIR);
+        if (!dir || !dir.isDirectory()) { if (dir) dir.close(); dir = SDCard.open("/"); }
         if (!dir) { g_fseqCount = 0; return; }
 
         for (File f = dir.openNextFile(); f && _fileCount < FSEQ_MAX_FILES; f = dir.openNextFile()) {
@@ -142,63 +255,20 @@ private:
 
     bool openFile(int idx) {
         if (_file) _file.close();
-        _file = SD_MMC.open(_files[idx], FILE_READ);
+        _file = SDCard.open(_files[idx], FILE_READ);
         if (!_file) { Serial.printf("FSEQ: open failed: %s\n", _files[idx].c_str()); return false; }
 
-        uint8_t h[32];
-        if (_file.read(h, 32) != 32) { _file.close(); return false; }
-
-        if (h[0] != 'P' || h[1] != 'S' || h[2] != 'E' || h[3] != 'Q' || h[7] != 2) {
-            Serial.printf("FSEQ: %s not a v2 file\n", _files[idx].c_str());
+        FseqInfo info;
+        if (!describe(_file, info)) {
+            Serial.printf("FSEQ: %s skipped: %s\n", _files[idx].c_str(), info.problem);
             _file.close(); return false;
         }
-
-        _dataStart          = rd16(h + 4);
-        uint32_t channels   = rd32(h + 10);
-        _frameCount         = rd32(h + 14);
-        _stepMs             = h[18] ? h[18] : 25;
-        uint8_t  comp       = h[20] & 0x0F;
-        uint16_t compBlocks = (uint16_t)(((h[20] & 0xF0) << 4) | h[21]);
-        uint8_t  numRanges  = h[22];
-
-        if (comp != 0) {
-            Serial.printf("FSEQ: %s is compressed — skipping\n", _files[idx].c_str());
-            _file.close(); return false;
-        }
-        if (_frameCount == 0 || channels == 0) {
-            Serial.printf("FSEQ: %s empty — skipping\n", _files[idx].c_str());
-            _file.close(); return false;
-        }
-        if (numRanges > FSEQ_MAX_RANGES) {
-            Serial.printf("FSEQ: %s has too many sparse ranges (%u)\n", _files[idx].c_str(), numRanges);
-            _file.close(); return false;
-        }
-
-        // Sparse range table follows the compression block index.
-        _rangeCount = 0;
-        _frameSize  = 0;
-        if (numRanges == 0) {
-            _ranges[0] = { 0, channels };           // full frame = one implicit range
-            _rangeCount = 1;
-            _frameSize  = channels;
-        } else {
-            uint32_t rangeOff = 32u + (uint32_t)compBlocks * 8u;
-            _file.seek(rangeOff);
-            uint8_t rb[6];
-            for (int i = 0; i < numRanges; i++) {
-                if (_file.read(rb, 6) != 6) { _file.close(); return false; }
-                uint32_t start = rd24(rb);
-                uint32_t len   = rd24(rb + 3);
-                _ranges[_rangeCount++] = { start, len };
-                _frameSize += len;
-            }
-        }
-
-        if (_frameSize == 0 || _frameSize > FSEQ_MAX_FRAME) {
-            Serial.printf("FSEQ: %s frame size %lu unsupported\n",
-                          _files[idx].c_str(), (unsigned long)_frameSize);
-            _file.close(); return false;
-        }
+        _dataStart  = info.dataStart;
+        _frameCount = info.frameCount;
+        _frameSize  = info.frameSize;
+        _stepMs     = info.stepMs;
+        _rangeCount = info.rangeCount;
+        memcpy(_ranges, info.ranges, sizeof(_ranges));
         if (!ensureBuf(_frameSize)) { _file.close(); return false; }
 
         _curFrame    = 0;

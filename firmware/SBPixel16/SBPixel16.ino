@@ -34,6 +34,8 @@
 #include "page_config.h"
 #include "page_ota.h"
 #include "page_files.h"
+#include "page_sd.h"
+#include "page_test.h"
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -50,6 +52,8 @@ uint32_t g_vin1_mv     = 0;
 uint32_t g_vin2_mv     = 0;
 uint8_t  g_testMode    = 0;
 uint8_t  g_testPort    = 0;
+uint8_t  g_testSinglePort = 0;
+uint32_t g_testColor   = 0xFF0000;
 
 bool              g_parlioOk  = false;
 volatile bool     g_menuActive = false;
@@ -66,6 +70,10 @@ uint32_t g_fseqFrame   = 0;
 uint32_t g_fseqFrames  = 0;
 char     g_fseqName[32] = {0};
 char     g_sdError[24]  = {0};
+volatile uint8_t g_sdFormatState = SDFMT_IDLE;
+char     g_sdDeletePath[72] = {0};
+volatile bool g_sdDeletePending = false;
+SdCardFS SDCard;
 
 static bool          s_ethConnected = false;
 static AsyncWebServer web(HTTP_PORT);
@@ -217,11 +225,11 @@ void loadConfig() {
 // any of those, reboot so the next boot sizes PARLIO correctly from the start.
 void loadConfigFromSD() {
     if (!g_sdMounted) return;
-    if (!SD_MMC.exists(SD_CONFIG_FILE)) {
+    if (!SDCard.exists(SD_CONFIG_FILE)) {
         Serial.println("SD: no config.json found");
         return;
     }
-    File f = SD_MMC.open(SD_CONFIG_FILE, FILE_READ);
+    File f = SDCard.open(SD_CONFIG_FILE, FILE_READ);
     if (!f) { Serial.println("SD: config.json open failed"); return; }
     String json = f.readString();
     f.close();
@@ -353,10 +361,13 @@ void updateOLED() {
         oled.print("FSEQ  FPS:");
         oled.print(g_fps);
         oled.setCursor(0, 27);
-        if (!g_sdMounted)         oled.print("No SD card");
+        if (g_sdFormatState == SDFMT_RUNNING) oled.print("Formatting SD...");
+        else if (!g_sdMounted)    oled.print(strcmp(g_sdError, "unformatted") == 0
+                                             ? "SD: not FAT32" : "No SD card");
         else if (g_fseqCount == 0) oled.print("No sequences");
         else {
-            oled.print(g_fseqName);
+            const char *slash = strrchr(g_fseqName, '/');   // file name only
+            oled.print(slash ? slash + 1 : g_fseqName);
             oled.setCursor(0, 45);
             oled.print(g_fseqFrame);
             oled.print("/");
@@ -384,6 +395,12 @@ void updateOLED() {
         oled.print("Port ");
         oled.print(g_testPort + 1);
         oled.print(g_testPort % 2 == 0 ? " RED" : " BLUE");
+    } else if (g_testMode == 7) {
+        char cbuf[22];
+        snprintf(cbuf, sizeof(cbuf), "Port %u #%06lX", g_testSinglePort + 1,
+                 (unsigned long)g_testColor);
+        oled.setCursor(0, 45);
+        oled.print(cbuf);
     }
 
     oled.setCursor(0, 56);
@@ -591,6 +608,8 @@ static const char* testModeName() {
         case 3: return "BLUE";
         case 4: return "RAINBOW";
         case 5: return "PORTS";
+        case 6: return "WHITE";
+        case 7: return "PORT";
         default: return "OFF";
     }
 }
@@ -622,8 +641,8 @@ void checkButtons() {
             if (netMenu.active()) {
                 if (held < REPEAT_DELAY_MS) { netMenu.change(); updateOLED(); }  // tap = one step
             } else {
-                g_testMode = (g_testMode + 1) % 6;   // OFF→RED→GREEN→BLUE→RAINBOW→PORTS→OFF
-                if (g_testMode == 5) { s_portCycle = 0; s_portCycleTimer = now; }
+                // OFF→RED→GREEN→BLUE→RAINBOW→PORTS→OFF (WHITE/PORT are web-only)
+                g_testMode = g_testMode >= 5 ? 0 : g_testMode + 1;
                 Serial.printf("Test mode: %s\n", testModeName());
                 updateOLED();
             }
@@ -716,6 +735,14 @@ void applyTestPattern() {
                 case 2: g = 255; break;
                 case 3: b = 255; break;
                 case 4: hsv2rgb(s_hue + (uint8_t)(px * 8), 200, r, g, b); break;
+                case 6: r = g = b = 255; break;
+                case 7:
+                    if (port == g_testSinglePort) {
+                        r = (uint8_t)(g_testColor >> 16);
+                        g = (uint8_t)(g_testColor >> 8);
+                        b = (uint8_t)g_testColor;
+                    }
+                    break;
             }
             rawBuf[port][px * 3 + 0] = r;
             rawBuf[port][px * 3 + 1] = g;
@@ -760,6 +787,10 @@ void setupWebServer() {
     web.on("/api/ota/firmware",   HTTP_POST, api_ota_complete, api_ota_firmware_upload);
     web.on("/api/ota/filesystem", HTTP_POST, api_ota_complete, api_ota_filesystem_upload);
     web.on("/api/files",          HTTP_POST, api_files_complete, api_files_upload);
+    web.on("/api/sd/format",      HTTP_POST, api_sd_format);
+    web.on("/api/sd/files",       HTTP_GET,  api_sd_files);
+    web.on("/api/sd/delete",      HTTP_POST, api_sd_delete);
+    web.on("/api/test",           HTTP_POST, api_test);
 
     web.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
@@ -808,6 +839,14 @@ static uint32_t s_fpsTimer     = 0;
 void loop() {
     uint32_t now = millis();
 
+    // File delete requested via POST /api/sd/delete (here so the player can
+    // close the file first if it's playing it). Quick, and only touches the SD
+    // card, so it doesn't wait out the upload pause below.
+    if (g_sdDeletePending) {
+        fseq.deleteFile(String(g_sdDeletePath));
+        g_sdDeletePending = false;
+    }
+
     // While an OTA upload is running, hand the CPU + flash bus to the async
     // web-server task: skip pixel rendering entirely and just yield. Cleared
     // by a timeout if the upload aborts without a final chunk.
@@ -816,9 +855,26 @@ void loop() {
         else { delay(2); return; }
     }
 
+    // SD format requested via POST /api/sd/format. Runs here, not in the web
+    // task, because it blocks for seconds; pixel output pauses meanwhile.
+    if (g_sdFormatState == SDFMT_RUNNING) {
+        g_sdFormatState = fseq.formatCard() ? SDFMT_OK : SDFMT_FAILED;
+        return;
+    }
+
     checkButtons();
     netMenu.tick();
     g_menuActive = netMenu.active();
+
+    // Test mode changed (button or POST /api/test): restart the port cycle,
+    // and blank the pixels when a test ends so no pattern is left behind.
+    static uint8_t s_prevTestMode = 0;
+    if (g_testMode != s_prevTestMode) {
+        if (g_testMode == 5) { s_portCycle = 0; s_portCycleTimer = now; }
+        if (g_testMode == 0) memset(rawBuf, 0, sizeof(rawBuf));
+        s_prevTestMode = g_testMode;
+        updateOLED();
+    }
     readADC();
 
     if (g_testMode == 0) {

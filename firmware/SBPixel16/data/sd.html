@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SBPixel16 — SD Card</title>
+<style>
+  body  { font-family: sans-serif; margin: 2em; background: #1a1a2e; color: #e0e0e0; }
+  h1    { color: #e94560; }
+  nav a { color: #e94560; margin-right: 1.5em; text-decoration: none; font-weight: bold; }
+  .card { background: #16213e; border-radius: 8px; padding: 1.5em; margin-top: 1.5em; max-width: 900px; }
+  .stat { display: flex; justify-content: space-between; padding: .5em 0; border-bottom: 1px solid #0f3460; }
+  .stat:last-child { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; background: #0f3460; font-size: .85em; }
+  .ok   { background: #1e5631; }
+  .bad  { background: #7a1e2e; }
+  .play { background: #533483; }
+  table { border-collapse: collapse; width: 100%; margin-top: .5em; }
+  th, td { padding: .45em .6em; border-bottom: 1px solid #0f3460; text-align: right; white-space: nowrap; }
+  th { color: #e94560; font-size: .85em; }
+  th:first-child, td:first-child, th:nth-child(7), td:nth-child(7) { text-align: left; }
+  td:nth-child(7) { white-space: normal; }
+  tr.playing td { background: #1f2a50; }
+  .muted { color: #888; }
+  button { padding: .45em 1.2em; background: #7a1e2e; color: #fff; border: none;
+           border-radius: 4px; cursor: pointer; font-size: .9em; }
+  button.plain { background: #0f3460; }
+  button.del { padding: .25em .8em; font-size: .8em; }
+  button:disabled { background: #555; cursor: default; }
+  .note { font-size: .85em; color: #aaa; }
+</style>
+</head>
+<body>
+<h1>SBPixel16</h1>
+<nav>
+  <a href="index.html">Dashboard</a>
+  <a href="ports.html">Ports</a>
+  <a href="network.html">Network</a>
+  <a href="test.html">Test</a>
+  <a href="sd.html">SD Card</a>
+  <a href="ota.html">OTA</a>
+</nav>
+
+<div class="card">
+  <div class="stat"><span>Card</span>        <span id="card" class="badge">—</span></div>
+  <div class="stat"><span>Space</span>       <span id="space">—</span></div>
+  <div class="stat"><span>config.json</span> <span id="cfg">—</span></div>
+  <div class="stat"><span>Now playing</span> <span id="np">—</span></div>
+  <div class="stat"><span class="note" id="fmtNote">Cards must be FAT32 (exFAT is not supported).</span>
+    <button id="fmtBtn" onclick="formatSd()">Format SD</button></div>
+</div>
+
+<div class="card">
+  <div class="stat" style="border:none;padding-top:0">
+    <span>Files in <b id="dir">—</b></span>
+    <button class="plain" onclick="load()">Refresh</button>
+  </div>
+  <table>
+    <thead><tr>
+      <th>Name</th><th>Size</th><th>Length</th><th>Frames</th><th>FPS</th><th>Channels</th><th>Status</th><th></th>
+    </tr></thead>
+    <tbody id="files"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+  </table>
+  <div class="note" id="fileNote" style="margin-top:.6em;color:#e94560"></div>
+  <div class="note" style="margin-top:.8em">Sequences play in alphabetical order, then loop.
+    Only uncompressed FSEQ v2 files play — in xLights export with compression <b>None</b>.
+    New files are picked up after a reboot.</div>
+</div>
+
+<script>
+function el(id) { return document.getElementById(id); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fmtSize(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+  if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+  return (b / 1073741824).toFixed(2) + ' GB';
+}
+function fmtMB(mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : mb + ' MB'; }
+function fmtTime(ms) {
+  const s = Math.round(ms / 1000);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
+}
+
+function load() {
+  return fetch('/api/sd/files').then(r => r.json()).then(d => {
+    const card = el('card');
+    if (d.mounted) {
+      card.textContent = 'Mounted (' + d.state + ')';
+      card.className = 'badge ok';
+      el('space').textContent = fmtMB(d.freeMB) + ' free of ' + fmtMB(d.totalMB);
+      el('cfg').textContent = d.config && d.config.present
+        ? 'Present (' + fmtSize(d.config.size) + ') — overrides settings at boot' : 'None';
+    } else {
+      card.textContent = d.state === 'unformatted' ? 'Not FAT32 — format it'
+                       : d.state === 'no card' ? 'No card' : 'Not mounted (' + d.state + ')';
+      card.className = 'badge bad';
+      el('space').textContent = '—';
+      el('cfg').textContent = '—';
+    }
+    el('dir').textContent = d.dir || '—';
+    el('np').textContent = d.playing ? d.playing.split('/').pop() : '—';
+
+    const rows = (d.files || []).slice().sort((a, b) => a.path.localeCompare(b.path)).map(f => {
+      const name = f.path.split('/').pop();
+      const playing = d.playing && f.path === d.playing;
+      let status;
+      if (!f.fseq) status = '<span class="muted">Not a sequence</span>';
+      else if (playing) status = '<span class="badge play">Playing</span>';
+      else if (f.playable) status = '<span class="badge ok">Playable</span>';
+      else status = '<span class="badge bad">' + esc(f.problem || 'Not playable') + '</span>';
+      const has = f.fseq && f.frames;
+      return '<tr' + (playing ? ' class="playing"' : '') + '>' +
+        '<td>' + esc(name) + '</td>' +
+        '<td>' + fmtSize(f.size) + '</td>' +
+        '<td>' + (has ? fmtTime(f.durationMs) : '') + '</td>' +
+        '<td>' + (has ? f.frames.toLocaleString() : '') + '</td>' +
+        '<td>' + (has ? Math.round(1000 / f.stepMs) : '') + '</td>' +
+        '<td>' + (has ? f.channels.toLocaleString() + (f.ranges > 1 ? ' <span class="muted">(' + f.ranges + ' ranges)</span>' : '') : '') + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td><button class="del" data-path="' + esc(f.path) + '" title="Delete ' + esc(name) + '">Delete</button></td></tr>';
+    });
+    el('files').innerHTML = rows.length ? rows.join('')
+      : '<tr><td colspan="8" class="muted">' + (d.mounted ? 'No files' : 'No card') + '</td></tr>';
+  }).catch(() => {
+    el('files').innerHTML = '<tr><td colspan="8" class="muted">Could not read the card.</td></tr>';
+  });
+}
+
+// Keep "Now playing" and the format state current without re-reading the card.
+function poll() {
+  fetch('/api/status').then(r => r.json()).then(d => {
+    el('np').textContent = d.fseqName
+      ? d.fseqName.split('/').pop() + '  (' + d.fseqFrame + '/' + d.fseqFrames + ')' : '—';
+    const running = d.sdFormat === 'running';
+    el('fmtBtn').disabled = running;
+    if (running) el('fmtNote').textContent = 'Formatting — this can take a minute…';
+    if (d.sdFormat !== poll.last && (d.sdFormat === 'ok' || d.sdFormat === 'failed')) {
+      el('fmtNote').textContent = d.sdFormat === 'ok' ? 'Card formatted as FAT32.'
+                                                      : 'Format failed (' + d.sdError + ').';
+      if (poll.last === 'running') load();
+    }
+    poll.last = d.sdFormat;
+  }).catch(() => {});
+}
+
+// Delete buttons (rows are rebuilt on every load, so listen on the table).
+el('files').addEventListener('click', e => {
+  const b = e.target.closest('button.del');
+  if (!b) return;
+  const path = b.dataset.path, name = path.split('/').pop();
+  if (!confirm('Delete ' + name + ' from the SD card?')) return;
+  b.disabled = true;
+  fetch('/api/sd/delete?' + new URLSearchParams({ path }), { method: 'POST' })
+    .then(r => r.json().then(j => {
+      if (!r.ok) throw new Error(j.error || r.status);
+      // The board deletes it in its main loop; give it a moment, then re-read.
+      setTimeout(() => load().then(() => {
+        const still = [...document.querySelectorAll('button.del')].some(x => x.dataset.path === path);
+        el('fileNote').textContent = still ? 'Could not delete ' + name + '.' : 'Deleted ' + name + '.';
+      }), 600);
+    }))
+    .catch(err => { b.disabled = false; el('fileNote').textContent = 'Delete failed: ' + err.message; });
+});
+
+function formatSd() {
+  if (!confirm('Erase the SD card and format it as FAT32? Everything on the card will be lost.')) return;
+  el('fmtBtn').disabled = true;
+  fetch('/api/sd/format?confirm=yes', { method: 'POST' })
+    .then(r => r.json().then(j => {
+      if (!r.ok) { el('fmtNote').textContent = 'Format refused: ' + (j.error || r.status); el('fmtBtn').disabled = false; }
+      else poll.last = 'running';
+    }))
+    .catch(() => { el('fmtNote').textContent = 'Format request failed.'; });
+}
+
+load();
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>

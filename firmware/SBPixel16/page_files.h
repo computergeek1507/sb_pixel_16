@@ -1,5 +1,5 @@
 #pragma once
-#include <SD_MMC.h>
+#include "sd_card.h"
 #include "SBPixel16.h"
 
 // POST /api/files?path=/sequences/show.fseq  (multipart, one file)
@@ -50,12 +50,12 @@ void api_files_complete(AsyncWebServerRequest *req) {
         return;
     }
     String part = g_upPath + ".part";
-    if (SD_MMC.exists(g_upPath) && !SD_MMC.remove(g_upPath)) {
-        SD_MMC.remove(part);
+    if (SDCard.exists(g_upPath) && !SDCard.remove(g_upPath)) {
+        SDCard.remove(part);
         filesSendError(req, 500, "could not replace file (in use?)");
         return;
     }
-    if (!SD_MMC.rename(part, g_upPath)) { filesSendError(req, 500, "rename failed"); return; }
+    if (!SDCard.rename(part, g_upPath)) { filesSendError(req, 500, "rename failed"); return; }
     Serial.printf("SD: wrote %s\n", g_upPath.c_str());
     g_upPath = "";
     req->send(200, "application/json", "{\"ok\":true}");
@@ -71,22 +71,41 @@ void api_files_upload(AsyncWebServerRequest *req, const String &filename,
         if (g_upFile) g_upFile.close();
         g_upFailed = false;
         g_upPath   = req->hasParam("path") ? req->getParam("path")->value() : "";
-        if (!g_sdMounted || !filesAllowedPath(g_upPath)) {
+        if (!g_sdMounted || g_sdFormatState == SDFMT_RUNNING || !filesAllowedPath(g_upPath)) {
             g_upFailed = true;
             if (!filesAllowedPath(g_upPath)) g_upPath = "";
             return;
         }
-        if (g_upPath.startsWith("/sequences/") && !SD_MMC.exists("/sequences"))
-            SD_MMC.mkdir("/sequences");
-        g_upFile = SD_MMC.open(g_upPath + ".part", FILE_WRITE);
+        if (g_upPath.startsWith("/sequences/") && !SDCard.exists("/sequences"))
+            SDCard.mkdir("/sequences");
+        g_upFile = SDCard.open(g_upPath + ".part", FILE_WRITE);
         if (!g_upFile) { g_upFailed = true; return; }
     }
     if (g_upFailed || !g_upFile) return;
     if (len && g_upFile.write(data, len) != len) {
         g_upFailed = true;
         g_upFile.close();
-        SD_MMC.remove(g_upPath + ".part");
+        SDCard.remove(g_upPath + ".part");
         return;
     }
     if (final) g_upFile.close();
+}
+
+// POST /api/sd/format?confirm=yes
+//
+// Erases the microSD card and creates a fresh FAT32 filesystem (MBR, 32 KB
+// clusters) — the way to make an exFAT card usable, since exFAT isn't
+// supported. Everything on the card is lost. The format itself runs in loop()
+// (it blocks for seconds and must not run in the async web task); this returns
+// 202 immediately. Poll /api/status: sdFormat goes "running" → "ok"/"failed".
+
+void api_sd_format(AsyncWebServerRequest *req) {
+    if (!req->hasParam("confirm") || req->getParam("confirm")->value() != "yes") {
+        filesSendError(req, 400, "add ?confirm=yes — this erases the SD card");
+        return;
+    }
+    if (g_sdFormatState == SDFMT_RUNNING) { filesSendError(req, 409, "format already running"); return; }
+    if (g_upFile)                         { filesSendError(req, 409, "file upload in progress"); return; }
+    g_sdFormatState = SDFMT_RUNNING;      // loop() picks this up
+    req->send(202, "application/json", "{\"ok\":true,\"started\":true}");
 }

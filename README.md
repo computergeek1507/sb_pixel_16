@@ -91,6 +91,10 @@ Install via the Arduino Library Manager:
 5. Upload the web UI: flash the LittleFS filesystem image — a prebuilt
    `SBPixel16.littlefs.bin` is provided, or re-flash it over the air from the web UI.
 
+**SD card:** must be **FAT32** (or FAT16) — exFAT is compiled out of ESP-IDF's FatFs.
+Most cards over 32 GB ship as exFAT; `/api/status` then reports `"sdError":"unformatted"`
+and the OLED shows *SD: not FAT32*. Use the **Format SD** button on the **SD Card** page to fix it.
+
 On first boot with no `/config.json`, the firmware writes sensible defaults
 (DHCP on, E1.31, 100 pixels/port, RGB order, 30% brightness).
 
@@ -114,6 +118,10 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |
 | POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); SB Show Builder sends 256 KB/s |
+| POST | `/api/sd/format?confirm=yes` | Erase the SD card and format it FAT32 (MBR, 32 KB clusters). Runs in the background; poll `/api/status` → `sdFormat` (`running` → `ok`/`failed`). Also the **Format SD** button on the **SD Card** page |
+| GET | `/api/sd/files` | SD card contents: free space, `config.json`, and each file in `/sequences` with FSEQ details (frames, frame time, length, channels) and whether it plays. Shown on the **SD Card** page |
+| POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
+| POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
 
 ### Key defaults
 

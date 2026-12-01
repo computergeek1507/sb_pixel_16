@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      17                      // build number (bump each flashed build)
+#define FW_BUILD      21                      // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -162,6 +162,9 @@ extern uint32_t g_vin2_mv;
 // Test mode: 0=off 1=red 2=green 3=blue 4=rainbow 5=port-cycle
 extern uint8_t  g_testMode;
 extern uint8_t  g_testPort;   // active port (0-based) in the port-cycle test
+extern uint8_t  g_testSinglePort;  // port (0-based) lit by test mode 7
+extern uint32_t g_testColor;       // 0xRRGGBB for test mode 7
+#define TEST_MODE_COUNT 8          // OFF RED GREEN BLUE RAINBOW PORTS WHITE PORT
 
 // True if the PARLIO WS2812 driver initialized OK (else pixel output is dead).
 extern bool g_parlioOk;
@@ -181,7 +184,11 @@ extern volatile uint8_t  g_otaMode;      // last OTA buffer path: 0=idle 1=psram
 extern bool     g_sdMounted;
 extern uint32_t g_sdSizeMB;
 extern uint16_t g_fseqCount;    // playable sequences found in FSEQ_DIR
-extern char     g_sdError[24];  // SD mount result/how (diagnostic)
+extern char     g_sdError[24];  // SD mount result: 4bit/1bit/no card/unformatted/err 0x..
+enum SdFormatState : uint8_t { SDFMT_IDLE = 0, SDFMT_RUNNING, SDFMT_OK, SDFMT_FAILED };
+extern volatile uint8_t g_sdFormatState;  // POST /api/sd/format progress
+extern char     g_sdDeletePath[72];       // POST /api/sd/delete: file loop() deletes
+extern volatile bool g_sdDeletePending;   //   ...set once g_sdDeletePath is filled
 extern uint32_t g_fseqFrame;    // current frame of the playing sequence
 extern uint32_t g_fseqFrames;   // total frames in the playing sequence
 extern char     g_fseqName[32]; // file name currently playing

@@ -14,6 +14,7 @@
   .val { color: #e94560; font-size: 1.4em; font-weight: bold; }
   .badge { display: inline-block; padding: 2px 10px; border-radius: 12px;
            background: #0f3460; font-size: 0.85em; }
+  a.badge { color: #e0e0e0; text-decoration: none; }
 </style>
 </head>
 <body>
@@ -22,6 +23,8 @@
   <a href="index.html">Dashboard</a>
   <a href="ports.html">Ports</a>
   <a href="network.html">Network</a>
+  <a href="test.html">Test</a>
+  <a href="sd.html">SD Card</a>
   <a href="ota.html">OTA</a>
 </nav>
 <div class="card">
@@ -31,14 +34,14 @@
   <div class="stat"><span>DDP packets</span>     <span class="val" id="ddp">—</span></div>
   <div class="stat"><span>VIN1</span>            <span class="val" id="vin1">—</span></div>
   <div class="stat"><span>VIN2</span>            <span class="val" id="vin2">—</span></div>
-  <div class="stat"><span>SD card</span>         <span id="sd" class="badge">—</span></div>
+  <div class="stat"><span>SD card</span>         <a id="sd" class="badge" href="sd.html" title="SD Card page">—</a></div>
   <div class="stat" id="npRow" style="display:none">
     <span>Now playing</span> <span id="np" style="color:#e94560;font-weight:bold;">—</span></div>
   <div class="stat"><span>Test mode</span>       <span id="test" class="badge">OFF</span></div>
   <div class="stat"><span>Firmware</span>        <span id="fw" class="badge">—</span></div>
 </div>
 <script>
-const TEST_NAMES = ['OFF','RED','GREEN','BLUE','RAINBOW'];
+const TEST_NAMES = ['OFF','RED','GREEN','BLUE','RAINBOW','PORTS','WHITE','PORT'];
 function fmtV(mv) { return (mv/1000).toFixed(2) + ' V'; }
 function poll() {
   fetch('/api/status').then(r => r.json()).then(d => {
@@ -52,18 +55,23 @@ function poll() {
     p.style.background = d.protocol === 'ddp' ? '#533483'
                        : d.protocol === 'fseq' ? '#1e5631' : '#0f3460';
     const sd = document.getElementById('sd');
-    if (d.sdMounted) {
+    if (d.sdFormat === 'running') {
+      sd.textContent = 'Formatting…';
+      sd.style.background = '#533483';
+    } else if (d.sdMounted) {
       sd.textContent = 'Ready — ' + d.sdSizeMB + ' MB, ' + d.fseqCount + ' seq';
       sd.style.background = '#1e5631';
     } else {
-      sd.textContent = 'Not found';
+      sd.textContent = d.sdError === 'unformatted' ? 'Not FAT32 — format on SD Card page'
+                     : d.sdError === 'no card'     ? 'Not found'
+                     : 'Error (' + d.sdError + ')';
       sd.style.background = '#7a1e2e';
     }
     const npRow = document.getElementById('npRow');
     if (d.protocol === 'fseq' && d.fseqName) {
       npRow.style.display = '';
       document.getElementById('np').textContent =
-        d.fseqName + '  (' + d.fseqFrame + '/' + d.fseqFrames + ')';
+        d.fseqName.split('/').pop() + '  (' + d.fseqFrame + '/' + d.fseqFrames + ')';
     } else {
       npRow.style.display = 'none';
     }

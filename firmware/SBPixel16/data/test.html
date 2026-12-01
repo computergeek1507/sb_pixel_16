@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SBPixel16 — Test</title>
+<style>
+  body  { font-family: sans-serif; margin: 2em; background: #1a1a2e; color: #e0e0e0; }
+  h1    { color: #e94560; }
+  h2    { font-size: 1.05em; margin: 0 0 .8em; color: #e0e0e0; }
+  nav a { color: #e94560; margin-right: 1.5em; text-decoration: none; font-weight: bold; }
+  .card { background: #16213e; border-radius: 8px; padding: 1.5em; margin-top: 1.5em; max-width: 560px; }
+  .modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .6em; }
+  button { padding: .6em .8em; background: #0f3460; color: #e0e0e0; border: 2px solid transparent;
+           border-radius: 6px; cursor: pointer; font-size: .95em; font-weight: bold; }
+  button.on { border-color: #e94560; background: #e94560; color: #fff; }
+  button.off { background: #7a1e2e; color: #fff; }
+  .ports { display: grid; grid-template-columns: repeat(8, 1fr); gap: .4em; margin: .8em 0; }
+  .ports button { padding: .5em 0; }
+  .row { display: flex; align-items: center; gap: .8em; flex-wrap: wrap; }
+  input[type=color] { width: 56px; height: 34px; border: none; background: none; cursor: pointer; }
+  .swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid #0f3460; cursor: pointer; }
+  .note { font-size: .85em; color: #aaa; margin-top: .8em; }
+  #status { margin-top: 1em; font-size: .9em; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<h1>SBPixel16</h1>
+<nav>
+  <a href="index.html">Dashboard</a>
+  <a href="ports.html">Ports</a>
+  <a href="network.html">Network</a>
+  <a href="test.html">Test</a>
+  <a href="sd.html">SD Card</a>
+  <a href="ota.html">OTA</a>
+</nav>
+
+<div class="card">
+  <h2>All ports</h2>
+  <div class="modes" id="modes"></div>
+  <div class="note">Test patterns override E1.31, DDP and SD playback until turned off.
+    Per-port brightness and color order still apply. White at full brightness draws
+    the most power.</div>
+</div>
+
+<div class="card">
+  <h2>One port</h2>
+  <div class="row">
+    <span>Color</span>
+    <input type="color" id="color" value="#ff0000">
+    <span id="swatches"></span>
+  </div>
+  <div class="ports" id="ports"></div>
+  <div class="note">Click a port to light only that port in the chosen color — handy for
+    finding which cable goes where.</div>
+</div>
+
+<div id="status"></div>
+
+<script>
+const MODES = [
+  [0, 'OFF'], [1, 'RED'], [2, 'GREEN'], [3, 'BLUE'],
+  [6, 'WHITE'], [4, 'RAINBOW'], [5, 'PORT CYCLE'],
+];
+const SWATCHES = ['#ff0000', '#00ff00', '#0000ff', '#ffffff', '#ffff00', '#ff00ff', '#00ffff'];
+let cur = { mode: 0, port: 1 };
+
+function el(id) { return document.getElementById(id); }
+
+function send(q) {
+  return fetch('/api/test?' + new URLSearchParams(q), { method: 'POST' })
+    .then(r => r.json().then(j => {
+      if (!r.ok) throw new Error(j.error || r.status);
+      el('status').textContent = '';
+      poll();
+    }))
+    .catch(e => { el('status').textContent = 'Failed: ' + e.message; });
+}
+
+function color() { return el('color').value.slice(1); }
+
+// Build the mode buttons, port buttons and color swatches.
+for (const [m, name] of MODES) {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.dataset.mode = m;
+  if (m === 0) b.className = 'off';
+  b.onclick = () => send({ mode: m });
+  el('modes').appendChild(b);
+}
+for (let p = 1; p <= 16; p++) {
+  const b = document.createElement('button');
+  b.textContent = p;
+  b.dataset.port = p;
+  b.onclick = () => send({ mode: 7, port: p, color: color() });
+  el('ports').appendChild(b);
+}
+for (const c of SWATCHES) {
+  const s = document.createElement('span');
+  s.className = 'swatch';
+  s.style.display = 'inline-block';
+  s.style.background = c;
+  s.style.marginRight = '.3em';
+  s.onclick = () => { el('color').value = c; colorChanged(); };
+  el('swatches').appendChild(s);
+}
+// Changing the color while a port is lit updates it straight away.
+function colorChanged() {
+  if (cur.mode === 7) send({ mode: 7, port: cur.port, color: color() });
+}
+el('color').addEventListener('change', colorChanged);
+
+function poll() {
+  fetch('/api/status').then(r => r.json()).then(d => {
+    cur = { mode: d.testMode, port: d.testPort };
+    document.querySelectorAll('#modes button').forEach(b => {
+      const m = +b.dataset.mode;
+      b.classList.toggle('on', m !== 0 && m === d.testMode);
+    });
+    document.querySelectorAll('#ports button').forEach(b => {
+      b.classList.toggle('on', d.testMode === 7 && +b.dataset.port === d.testPort);
+    });
+    if (d.testMode === 7 && d.testColor && document.activeElement !== el('color')) {
+      el('color').value = '#' + d.testColor.toLowerCase();
+    }
+  }).catch(() => {});
+}
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
