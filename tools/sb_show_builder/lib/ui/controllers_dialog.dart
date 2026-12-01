@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../core/controllers.dart';
 import '../core/show.dart';
+import 'online_badge.dart';
 import 'setup_sheet_dialog.dart';
 
 /// Add, rename and remove controllers; set each one's type, IP and how the
@@ -74,21 +75,27 @@ class _ControllersDialog extends StatelessWidget {
               ),
               if (player) ...[
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: 220,
-                  child: TextFormField(
-                    key: const ValueKey('playerIp'),
-                    initialValue: show.settings.playerIp,
-                    decoration: const InputDecoration(
-                      labelText: 'SB Player IP (for Upload to devices)',
-                      hintText: '192.168.1.150',
-                      isDense: true,
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 220,
+                      child: TextFormField(
+                        key: const ValueKey('playerIp'),
+                        initialValue: show.settings.playerIp,
+                        decoration: const InputDecoration(
+                          labelText: 'SB Player IP (for Upload to devices)',
+                          hintText: '192.168.1.150',
+                          isDense: true,
+                        ),
+                        onChanged: (v) {
+                          show.settings.playerIp = v.trim();
+                          state.changed();
+                        },
+                      ),
                     ),
-                    onChanged: (v) {
-                      show.settings.playerIp = v.trim();
-                      state.changed();
-                    },
-                  ),
+                    const SizedBox(width: 12),
+                    OnlineBadge(ip: show.settings.playerIp, sbPixel16: true),
+                  ],
                 ),
               ],
               const SizedBox(height: 16),
@@ -248,6 +255,16 @@ class _ControllerRow extends StatelessWidget {
                   c.ip = v.trim();
                   edit(() {});
                 },
+              ),
+            ),
+            SizedBox(
+              width: 104,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8, top: 14),
+                child: OnlineBadge(
+                  ip: c.ip,
+                  sbPixel16: model.autoConfig == AutoConfig.sbPixel16,
+                ),
               ),
             ),
             IconButton(

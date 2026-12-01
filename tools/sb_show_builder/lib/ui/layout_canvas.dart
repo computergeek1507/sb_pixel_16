@@ -201,6 +201,31 @@ class _LayoutCanvasState extends State<LayoutCanvas>
   }
 }
 
+/// Cached [_pixelSpacing] per node-position list, with the aspect it was
+/// computed for.
+final _spacingCache = Expando<(double, double)>();
+
+/// Typical distance between neighboring pixels of [m], in units of the model's
+/// height: the median gap between consecutive nodes (wiring order puts
+/// neighbors next to each other; the median ignores row-to-row jumps).
+double _pixelSpacing(LayoutModel m) {
+  final cached = _spacingCache[m.xy];
+  if (cached != null && cached.$1 == m.aspect) return cached.$2;
+  final n = m.xy.length ~/ 2;
+  final gaps = <double>[];
+  for (var i = 1; i < n; i++) {
+    final dx = (m.xy[i * 2] - m.xy[i * 2 - 2]) * m.aspect;
+    final dy = m.xy[i * 2 + 1] - m.xy[i * 2 - 1];
+    final d = math.sqrt(dx * dx + dy * dy);
+    if (d > 1e-9) gaps.add(d);
+  }
+  gaps.sort();
+  // One pixel (or all on one spot): no neighbor, so let the clamp pick the size.
+  final spacing = gaps.isEmpty ? double.infinity : gaps[gaps.length ~/ 2];
+  _spacingCache[m.xy] = (m.aspect, spacing);
+  return spacing;
+}
+
 class _StagePainter extends CustomPainter {
   _StagePainter(
     this.state,
@@ -246,14 +271,9 @@ class _StagePainter extends CustomPainter {
         height: m.height * scale,
       );
       final n = m.nodeCount;
-      final rad =
-          (math.sqrt(
-                    math.max(r.width, 4) *
-                        math.max(r.height, 4) /
-                        math.max(n, 1),
-                  ) *
-                  0.32)
-              .clamp(1.0, 7.0);
+      // Dots just under half the gap between neighboring pixels, so they
+      // never touch (a strip's bounding box is far roomier than its spacing).
+      final rad = (0.42 * _pixelSpacing(m) * r.height).clamp(0.75, 7.0);
       final px = pixels[m.id];
       final map = plan.channelOf[m.id];
       for (var i = 0; i < n; i++) {

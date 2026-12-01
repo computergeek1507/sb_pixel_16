@@ -206,6 +206,8 @@ class ModelPanel extends StatelessWidget {
                   child: _Swatch(
                     label: const ['Fx', 'Bg', 'Cs'][i],
                     color: e.colors[i],
+                    used: usedColorSlots(e).contains(i),
+                    effectName: info.name,
                     onTap: () async {
                       final c = await pickColor(context, e.colors[i]);
                       if (c != null) edit(() => e.colors[i] = c);
@@ -376,34 +378,45 @@ class _Swatch extends StatelessWidget {
     required this.label,
     required this.color,
     required this.onTap,
+    this.used = true,
+    this.effectName = '',
   });
   final String label;
   final int color;
   final VoidCallback onTap;
 
+  /// False when the effect (with its palette) ignores this color: shown dimmed.
+  final bool used;
+  final String effectName;
+
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: const {
-      'Fx': 'Colour 1 (effect)',
-      'Bg': 'Colour 2 (background)',
-      'Cs': 'Colour 3',
-    }[label]!,
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Column(
-        children: [
-          Container(
-            width: 40,
-            height: 28,
-            decoration: BoxDecoration(
-              color: Color(0xFF000000 | color),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.white38),
+    message:
+        const {
+          'Fx': 'Color 1 (effect)',
+          'Bg': 'Color 2 (background)',
+          'Cs': 'Color 3',
+        }[label]! +
+        (used ? '' : ' (not used by $effectName with this palette)'),
+    child: Opacity(
+      opacity: used ? 1 : 0.3,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Column(
+          children: [
+            Container(
+              width: 40,
+              height: 28,
+              decoration: BoxDecoration(
+                color: Color(0xFF000000 | color),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: Colors.white38),
+              ),
             ),
-          ),
-          Text(label, style: const TextStyle(fontSize: 11)),
-        ],
+            Text(label, style: const TextStyle(fontSize: 11)),
+          ],
+        ),
       ),
     ),
   );

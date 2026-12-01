@@ -27,8 +27,8 @@ network needed.
    Colorloop, Rainbow, Palette, Theater Chase, Running Lights, Twinkle,
    Sparkle, Dissolve, Fire 2012, Meteor, Sinelon, Juggle, Lightning, Candle,
    Plasma, Color Waves, and **Image / GIF / Video**. Each effect has speed,
-   intensity, 3 colours, a palette, and a direction (wiring order, left to
-   right, bottom to top, or centre outwards). **Apply this effect to all
+   intensity, 3 colors, a palette, and a direction (wiring order, left to
+   right, bottom to top, or center outwards). **Apply this effect to all
    models** copies one effect to every prop. Effects are timed so the loop
    repeats without a jump.
 4. **Export**: **Write to SD card…** (desktop, Chrome, Edge) or **Save as
@@ -92,6 +92,13 @@ In the FSEQ frame the controllers are placed one after another, in list order,
 and inside each one its used ports end to end. Controllers with no models are
 left out. Each used controller needs its own IP, and no two can share one. The
 player has 8 E1.31 and 8 DDP outputs, so up to 8 controllers of each.
+
+Next to each IP (and the SB Player's), **Controllers…** shows whether the device
+is **Online** (with its response time) or **Offline**, re-checked every 5 s. It
+checks over HTTP, since a desktop app can't send a real ping: an SB Pixel 16 or
+SB Player answers `/api/status` (hover the badge for its firmware build); other
+controllers count as online when their web page answers. The badge is hidden in
+the browser version, which can't reach devices (they send no CORS headers).
 
 - **E1.31**: each controller gets its own run of universes. Set its **Start
   universe** and **Universe size** (1-512, default 510) in **Controllers…**;

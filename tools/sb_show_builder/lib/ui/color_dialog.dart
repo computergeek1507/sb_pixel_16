@@ -37,7 +37,7 @@ class _ColorDialogState extends State<_ColorDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Colour'),
+    title: const Text('Color'),
     content: SizedBox(
       width: 300,
       child: Column(

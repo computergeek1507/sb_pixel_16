@@ -2,7 +2,7 @@
 ///
 /// Every effect works on a model's nodes in wiring order. A "mapping" decides
 /// what 1D position each node gets (wiring order, left-to-right, bottom-to-top
-/// or distance from the centre), so the usual strip effects also sweep across a
+/// or distance from the center), so the usual strip effects also sweep across a
 /// 2D prop. Periodic effects are quantised to a whole number of cycles per
 /// loop so the 30 s sequence repeats without a visible jump.
 library;
@@ -80,7 +80,7 @@ const mappings = {
   'order': 'Wiring order',
   'horizontal': 'Left → right',
   'vertical': 'Bottom → top',
-  'radial': 'Centre → out',
+  'radial': 'Center → out',
 };
 
 const mediaFits = {
@@ -175,7 +175,7 @@ class FrameTime {
   final double t, loop, dt;
 }
 
-// ── Colour helpers ───────────────────────────────────────────────────────────
+// ── Color helpers ───────────────────────────────────────────────────────────
 
 int _r(int c) => (c >> 16) & 0xFF;
 int _g(int c) => (c >> 8) & 0xFF;
@@ -221,13 +221,13 @@ double hash01(int a, [int b = 0, int c = 0]) {
 
 // ── Palettes ─────────────────────────────────────────────────────────────────
 
-/// Gradient stops as (position 0..1, colour). Colour stop values below 0 are
-/// placeholders for the effect's colour slots: -1 = colour 1, -2 = 2, -3 = 3.
+/// Gradient stops as (position 0..1, color). Color stop values below 0 are
+/// placeholders for the effect's color slots: -1 = color 1, -2 = 2, -3 = 3.
 const Map<String, (String, List<(double, int)>)> palettes = {
   'default': ('Default', []),
-  'color1': ('Colour 1', [(0, -1), (1, -1)]),
-  'colors12': ('Colours 1 & 2', [(0, -1), (.5, -2), (1, -1)]),
-  'colors123': ('Colours 1, 2 & 3', [(0, -1), (.33, -2), (.67, -3), (1, -1)]),
+  'color1': ('Color 1', [(0, -1), (1, -1)]),
+  'colors12': ('Colors 1 & 2', [(0, -1), (.5, -2), (1, -1)]),
+  'colors123': ('Colors 1, 2 & 3', [(0, -1), (.33, -2), (.67, -3), (1, -1)]),
   'rainbow': ('Rainbow', []),
   'party': (
     'Party',
@@ -326,7 +326,7 @@ class Pal {
   bool _rainbow = false;
   List<(double, int)> _stops = const [];
 
-  /// Colour at [pos], wrapping.
+  /// Color at [pos], wrapping.
   int at(double pos) {
     pos = _fract(pos);
     if (_rainbow) return hsv(pos);
@@ -411,13 +411,34 @@ class EffectInfo {
     this.make, {
     this.defaultPalette = 'color1',
     this.intensityLabel = 'Intensity',
-    this.usesColors = 2,
+    this.colorSlots = const [0, 1],
+    this.usesPalette = true,
   });
   final String id, name;
   final Effect Function() make;
   final String defaultPalette;
   final String intensityLabel;
-  final int usesColors; // how many colour slots the effect looks at
+
+  /// Color slots (0 = Color 1, 1 = Color 2, 2 = Color 3) the effect reads
+  /// itself. Its palette may pull in more; see [usedColorSlots].
+  final List<int> colorSlots;
+
+  /// Whether the effect draws from its palette at all.
+  final bool usesPalette;
+}
+
+/// Color slots [e] actually shows: the effect's own, plus any its palette
+/// refers to (e.g. "Colors 1, 2 & 3" pulls in Color 3).
+Set<int> usedColorSlots(EffectSettings e) {
+  final info = effectById(e.effect);
+  final used = {...info.colorSlots};
+  if (info.usesPalette) {
+    final id = e.palette == 'default' ? info.defaultPalette : e.palette;
+    for (final (_, c) in palettes[id]?.$2 ?? const <(double, int)>[]) {
+      if (c < 0) used.add(-c - 1);
+    }
+  }
+  return used;
 }
 
 EffectInfo effectById(String id) =>
@@ -434,17 +455,21 @@ final List<EffectInfo> effects = [
         c.set(i, c.s.palette == 'default' ? c.c1 : c.pal.at(c.g.p[i]));
       }
     }),
-    usesColors: 1,
+    colorSlots: const [0],
   ),
 
   EffectInfo(
     'blink',
     'Blink',
     () => _Fn((c) {
-      final on = c.phase(2) < 0.1 + 0.8 * c.int01;
-      c.fill(on ? c.c1 : c.c2);
+      // Each blink shows the next color: 1, 2, 3, 1, ... One cycle at a third
+      // of the rate is three blinks, so the loop always ends on a whole set.
+      final step = (c.phase(2 / 3) * 3).floor().clamp(0, 2);
+      c.fill(c.s.colors[step]);
     }),
-    intensityLabel: 'Duty cycle',
+    intensityLabel: '—',
+    colorSlots: const [0, 1, 2],
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -455,6 +480,7 @@ final List<EffectInfo> effects = [
       c.fill(on ? c.c1 : c.c2);
     }),
     intensityLabel: 'Flash length',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -465,6 +491,7 @@ final List<EffectInfo> effects = [
       c.fill(mix(c.c2, c.c1, 0.05 + 0.95 * v));
     }),
     intensityLabel: '—',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -476,6 +503,7 @@ final List<EffectInfo> effects = [
       c.fill(mix(c.c1, c.c2, tri));
     }),
     intensityLabel: '—',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -492,6 +520,7 @@ final List<EffectInfo> effects = [
       }
     }),
     intensityLabel: '—',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -525,6 +554,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'rainbow',
     intensityLabel: 'Saturation',
+    colorSlots: const <int>[],
   ),
 
   EffectInfo(
@@ -539,6 +569,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'rainbow',
     intensityLabel: 'Size',
+    colorSlots: const <int>[],
   ),
 
   EffectInfo(
@@ -553,6 +584,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'party',
     intensityLabel: 'Size',
+    colorSlots: const <int>[],
   ),
 
   EffectInfo(
@@ -630,7 +662,7 @@ final List<EffectInfo> effects = [
     'dissolve',
     'Dissolve',
     () => _Fn((c) {
-      // Each node switches to colour 1 at a random time in the first half of the
+      // Each node switches to color 1 at a random time in the first half of the
       // cycle and back in the second half.
       final ph = c.phase(0.5);
       final spread = 0.1 + 0.4 * c.int01;
@@ -641,6 +673,7 @@ final List<EffectInfo> effects = [
       }
     }),
     intensityLabel: 'Spread',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -649,6 +682,7 @@ final List<EffectInfo> effects = [
     _Fire.new,
     defaultPalette: 'heat',
     intensityLabel: 'Sparking',
+    colorSlots: const <int>[],
   ),
 
   EffectInfo('meteor', 'Meteor', _Meteor.new, intensityLabel: 'Trail length'),
@@ -687,6 +721,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'rainbow',
     intensityLabel: 'Dots',
+    colorSlots: const [1],
   ),
 
   EffectInfo(
@@ -709,6 +744,7 @@ final List<EffectInfo> effects = [
       }
     }),
     intensityLabel: 'Flash length',
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -734,7 +770,7 @@ final List<EffectInfo> effects = [
       }
     }),
     intensityLabel: 'Flicker depth',
-    usesColors: 1,
+    colorSlots: const [0],
   ),
 
   EffectInfo(
@@ -754,6 +790,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'rainbow',
     intensityLabel: 'Scale',
+    colorSlots: const <int>[],
   ),
 
   EffectInfo(
@@ -761,7 +798,8 @@ final List<EffectInfo> effects = [
     'Image / GIF / Video',
     () => _Fn(_renderMedia),
     intensityLabel: '—',
-    usesColors: 0,
+    colorSlots: const <int>[],
+    usesPalette: false,
   ),
 
   EffectInfo(
@@ -778,6 +816,7 @@ final List<EffectInfo> effects = [
     }),
     defaultPalette: 'ocean',
     intensityLabel: 'Size',
+    colorSlots: const <int>[],
   ),
 ];
 

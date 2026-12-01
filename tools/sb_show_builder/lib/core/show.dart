@@ -75,7 +75,7 @@ class LayoutModel {
   final Float64List xy;
   final double aspect; // width / height of the model's bounding box
 
-  // Placement on the stage (stage units, centre point).
+  // Placement on the stage (stage units, center point).
   double x, y, width;
 
   // Wiring
@@ -231,7 +231,7 @@ class LayoutModel {
 
   /// Builds a layout model from a parsed xmodel. Node numbers become wiring
   /// order (node 1 = first pixel); gaps in the numbering keep their channel,
-  /// placed at the model's centre so they don't distort the drawing.
+  /// placed at the model's center so they don't distort the drawing.
   factory LayoutModel.fromWired(
     WiredModel m, {
     required String source,
@@ -252,7 +252,7 @@ class LayoutModel {
       xy[i * 2] = (n.x - m.minX) / m.width;
       xy[i * 2 + 1] = (n.y - m.minY) / m.height;
     }
-    // A single row/column has a near-zero extent on one axis; centre it.
+    // A single row/column has a near-zero extent on one axis; center it.
     final flatX = m.width < 0.001, flatY = m.height < 0.001;
     for (var i = 0; i < maxNode; i++) {
       if (flatX) xy[i * 2] = 0.5;
