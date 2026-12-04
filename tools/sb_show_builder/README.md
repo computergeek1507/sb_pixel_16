@@ -37,6 +37,17 @@ network needed.
 The layout plays every effect live at the show's frame rate. Drag a model to
 move it, and scroll over the selected one to resize it.
 
+Keyboard shortcuts for the selected model (Cmd instead of Ctrl on macOS; not
+while typing in a field):
+
+| Key | Does |
+|---|---|
+| Delete / Backspace | Remove it (the snackbar has **Undo**) |
+| Ctrl+C / Ctrl+X | Copy / cut it |
+| Ctrl+V | Paste a copy on the next free ports, a little to the right each time. Works across projects; a model's image/GIF/video comes with it |
+| Ctrl+D | Duplicate it |
+| Esc | Clear the selection |
+
 ## What goes on the card
 
 ```

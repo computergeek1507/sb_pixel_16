@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_state.dart';
 import '../core/build_info.dart';
@@ -15,6 +15,7 @@ import '../core/show.dart';
 import '../io/platform.dart' as io;
 import '../services/xmodel_importer.dart';
 import 'controllers_dialog.dart';
+import 'model_actions.dart';
 import 'upload_dialog.dart';
 import 'layout_canvas.dart';
 import 'model_panel.dart';
@@ -46,15 +47,21 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     state.addListener(_rebuild);
+    HardwareKeyboard.instance.addHandler(_onKey);
   }
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onKey);
     state.removeListener(_rebuild);
     super.dispose();
   }
 
   void _rebuild() => setState(() {});
+
+  /// Delete, copy/cut/paste and duplicate for the selected model, from
+  /// anywhere in the window (see handleLayoutKey).
+  bool _onKey(KeyEvent e) => mounted && handleLayoutKey(context, state, e);
 
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));

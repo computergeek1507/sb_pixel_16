@@ -5,6 +5,7 @@ import '../app_state.dart';
 import '../core/effects.dart';
 import '../core/show.dart';
 import 'color_dialog.dart';
+import 'model_actions.dart';
 import 'media_section.dart';
 
 /// Properties of the selected model: wiring to the controller and its effect.
@@ -268,21 +269,29 @@ class ModelPanel extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.control_point_duplicate),
-                label: const Text('Duplicate'),
-                onPressed: () => state.duplicate(m),
+              child: Tooltip(
+                message:
+                    'Ctrl+D. Ctrl+C / Ctrl+V copy and paste, also '
+                    'between projects',
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.control_point_duplicate),
+                  label: const Text('Duplicate'),
+                  onPressed: () => state.duplicate(m),
+                ),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.redAccent,
+              child: Tooltip(
+                message: 'Delete key',
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.redAccent,
+                  ),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove'),
+                  onPressed: () => removeModelWithUndo(context, state, m),
                 ),
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Remove'),
-                onPressed: () => state.remove(m.id),
               ),
             ),
           ],

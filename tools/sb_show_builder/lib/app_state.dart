@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import 'core/media.dart';
 import 'core/show.dart';
 import 'io/platform.dart' as io;
 
@@ -87,10 +88,77 @@ class ShowState extends ChangeNotifier {
     changed();
   }
 
-  void remove(String id) {
-    show.models.removeWhere((m) => m.id == id);
+  /// Removes model [id]. Returns a function that puts it back where it was
+  /// (for an Undo button), or null if there was no such model.
+  VoidCallback? remove(String id) {
+    final i = show.models.indexWhere((m) => m.id == id);
+    if (i < 0) return null;
+    final m = show.models.removeAt(i);
     if (selectedId == id) selectedId = null;
     changed();
+    final before = show;
+    return () {
+      if (show != before || show.models.any((e) => e.id == m.id)) return;
+      if (!show.controllers.any((c) => c.id == m.controllerId)) {
+        m.controllerId = show.controllers.first.id;
+      }
+      show.models.insert(i.clamp(0, show.models.length), m);
+      selectedId = m.id;
+      changed();
+    };
+  }
+
+  // ── copy / paste ───────────────────────────────────────────────────────────
+
+  /// The copied model (as JSON) and its media clip, if it uses one. Kept
+  /// across projects, so a model can be copied from one show to another.
+  Map<String, dynamic>? _clipModel;
+  MediaClip? _clipMedia;
+  int _pasteCount = 0;
+
+  bool get canPaste => _clipModel != null;
+
+  void copy(LayoutModel m) {
+    _clipModel = m.toJson();
+    final id = m.effect.mediaId;
+    _clipMedia = id == null ? null : show.media[id];
+    _pasteCount = 0;
+    notifyListeners();
+  }
+
+  /// Copies [m], then removes it. Returns the Undo function from [remove].
+  VoidCallback? cut(LayoutModel m) {
+    copy(m);
+    return remove(m.id);
+  }
+
+  /// Adds a copy of the copied model on the controller in view, on free ports,
+  /// offset a little more each paste so copies don't stack. Null if nothing
+  /// was copied.
+  LayoutModel? paste() {
+    final j = _clipModel;
+    if (j == null) return null;
+    final clip = _clipMedia;
+    if (clip != null) show.media.putIfAbsent(clip.id, () => clip);
+    final name = j['name'] as String? ?? 'Model';
+    final taken = show.models.any((e) => e.name == name);
+    final copy = LayoutModel.fromJson({
+      ...j,
+      'id': newId(),
+      'name': taken ? '$name copy' : name,
+    });
+    _pasteCount++;
+    final x = (j['x'] as num?)?.toDouble() ?? stageWidth / 2;
+    final y = (j['y'] as num?)?.toDouble() ?? stageHeight / 2;
+    add(copy, keepWiring: true);
+    copy
+      ..x = (x + 40.0 * _pasteCount).clamp(
+        copy.width / 2,
+        stageWidth - copy.width / 2,
+      )
+      ..y = y.clamp(copy.height / 2, stageHeight - copy.height / 2);
+    changed();
+    return copy;
   }
 
   /// Rebuilds the built-in strip or matrix [m] at size [s], in place. It

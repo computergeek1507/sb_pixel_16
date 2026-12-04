@@ -66,6 +66,76 @@ void main() {
   });
 
   group('built-in shapes', shapeTests);
+  group('delete, copy and paste', clipboardTests);
+}
+
+void clipboardTests() {
+  test('remove can be undone, back in its place', () {
+    final state = ShowState();
+    addTearDown(state.dispose);
+    state.add(strip(10));
+    state.add(strip(20));
+    state.add(strip(30));
+    final mid = state.show.models[1];
+    state.selectedId = mid.id;
+    final undo = state.remove(mid.id)!;
+    expect(state.show.models, hasLength(2));
+    expect(state.selected, isNull);
+    undo();
+    expect(state.show.models[1], same(mid));
+    expect(state.selected, same(mid));
+    undo(); // a second Undo does nothing
+    expect(state.show.models, hasLength(3));
+    expect(state.remove('nope'), isNull);
+  });
+
+  test('undo after opening another project does nothing', () {
+    final state = ShowState();
+    addTearDown(state.dispose);
+    state.add(strip(10));
+    final undo = state.remove(state.show.models.single.id)!;
+    state.load(Show(), 'other');
+    undo();
+    expect(state.show.models, isEmpty);
+  });
+
+  test('copy and paste make a new model on free ports, offset each time', () {
+    final state = ShowState();
+    addTearDown(state.dispose);
+    expect(state.canPaste, isFalse);
+    expect(state.paste(), isNull);
+    state.add(strip(150));
+    final m = state.show.models.single
+      ..name = 'Roof'
+      ..portCount = 2
+      ..pixelsPerPort = 75
+      ..x = 300;
+    state.copy(m);
+    final a = state.paste()!;
+    final b = state.paste()!;
+    expect(state.show.models, hasLength(3));
+    expect({m.id, a.id, b.id}, hasLength(3), reason: 'new ids');
+    expect(a.name, 'Roof copy');
+    expect([a.portCount, a.pixelsPerPort], [2, 75], reason: 'wiring kept');
+    expect([a.startPort, b.startPort], [3, 5], reason: 'next free ports');
+    expect([a.x, b.x], [340, 380]);
+    expect(state.selected, same(b));
+  });
+
+  test('cut removes it, paste brings it back, also into another project', () {
+    final state = ShowState();
+    addTearDown(state.dispose);
+    state.add(strip(40));
+    final m = state.show.models.single..name = 'Arch';
+    final undo = state.cut(m)!;
+    expect(state.show.models, isEmpty);
+    expect(state.canPaste, isTrue);
+    state.load(Show(), 'other');
+    final p = state.paste()!;
+    expect(p.name, 'Arch', reason: 'no clash, so no "copy"');
+    expect(p.controllerId, state.show.controllers.first.id);
+    expect(undo, isNotNull);
+  });
 }
 
 void shapeTests() {
