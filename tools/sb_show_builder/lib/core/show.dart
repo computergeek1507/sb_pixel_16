@@ -304,6 +304,7 @@ class Controller {
     String? id,
     this.name = 'Controller 1',
     this.ip = '',
+    this.mac = '',
     this.modelId = sbPixel16Id,
     this.protocol = InputProtocol.e131,
     this.customPorts = 16,
@@ -317,6 +318,10 @@ class Controller {
 
   /// Address the SB Player sends this controller's data to, and uploads go to.
   String ip;
+
+  /// MAC of the board found by Discover ("AA:BB:..."), '' if never found.
+  /// Lets Discover spot the board again after DHCP gives it a new IP.
+  String mac;
 
   /// [ControllerModel.id] from [controllerModels].
   String modelId;
@@ -352,6 +357,7 @@ class Controller {
     'id': id,
     'name': name,
     'ip': ip,
+    if (mac.isNotEmpty) 'mac': mac,
     'model': modelId,
     'protocol': protocol.name,
     if (model.custom) 'ports': customPorts,
@@ -364,6 +370,7 @@ class Controller {
     id: j['id'] as String?,
     name: j['name'] as String? ?? 'Controller',
     ip: (j['ip'] as String? ?? '').trim(),
+    mac: (j['mac'] as String? ?? '').trim(),
     modelId: controllerModelById(j['model'] as String? ?? sbPixel16Id).id,
     protocol: InputProtocol.values.firstWhere(
       (p) => p.name == j['protocol'],
@@ -393,6 +400,7 @@ class ShowSettings {
     this.fileName = 'show',
     this.target = ExportTarget.pixel16,
     this.playerIp = '',
+    this.playerMac = '',
   });
   int seconds;
   int stepMs; // 25 = 40 fps, the controller's native refresh
@@ -402,6 +410,9 @@ class ShowSettings {
   /// SB Player address for "Upload to devices" (SB Player target).
   String playerIp;
 
+  /// MAC of the SB Player found by Discover, '' if never found.
+  String playerMac;
+
   int get frames => (seconds * 1000 / stepMs).round();
 
   Map<String, dynamic> toJson() => {
@@ -410,6 +421,7 @@ class ShowSettings {
     'fileName': fileName,
     'target': target.name,
     'playerIp': playerIp,
+    if (playerMac.isNotEmpty) 'playerMac': playerMac,
   };
   factory ShowSettings.fromJson(Map<String, dynamic> j) => ShowSettings(
     seconds: (j['seconds'] as num? ?? 30).toInt().clamp(1, 600),
@@ -420,6 +432,7 @@ class ShowSettings {
       orElse: () => ExportTarget.pixel16,
     ),
     playerIp: (j['playerIp'] as String? ?? '').trim(),
+    playerMac: (j['playerMac'] as String? ?? '').trim(),
   );
 }
 

@@ -2,7 +2,7 @@
 
 // GET /api/status  — live runtime stats
 void get_status(AsyncWebServerRequest *request) {
-    char buf[640];
+    char buf[720];
     const char *proto = cfg.protocol == PROTO_DDP  ? "ddp"
                       : cfg.protocol == PROTO_FSEQ ? "fseq"
                                                    : "e131";
@@ -16,7 +16,8 @@ void get_status(AsyncWebServerRequest *request) {
         ",\"version\":\"%s\",\"build\":%u,\"buildDate\":\"%s\""
         ",\"parlioOk\":%s,\"menuActive\":%s,\"b1HeldMs\":%lu"
         ",\"otaMode\":%u,\"otaFlashMs\":%lu,\"freePsram\":%lu,\"psramSize\":%lu"
-        ",\"sdError\":\"%s\",\"sdFormat\":\"%s\"}",
+        ",\"sdError\":\"%s\",\"sdFormat\":\"%s\""
+        ",\"name\":\"%s\",\"mac\":\"%s\"}",
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
         (unsigned long)g_ddpPackets,
@@ -41,6 +42,7 @@ void get_status(AsyncWebServerRequest *request) {
         g_sdError,
         g_sdFormatState == SDFMT_RUNNING ? "running"
           : g_sdFormatState == SDFMT_OK  ? "ok"
-          : g_sdFormatState == SDFMT_FAILED ? "failed" : "idle");
+          : g_sdFormatState == SDFMT_FAILED ? "failed" : "idle",
+        g_hostname, g_macStr);
     request->send(200, "application/json", buf);
 }

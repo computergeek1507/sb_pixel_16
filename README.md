@@ -123,6 +123,15 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
 | POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
 
+### Discovery
+
+Each board names itself `SBPixel16-A1B2` from the last two bytes of its Ethernet MAC (shown at the top of the OLED), and SB Show Builder's **Discover** button finds it:
+
+- **UDP**: send the 10 bytes `SBDISCOVER` to port **48950** (broadcast is fine). The board answers the sender with one JSON datagram: `{"sb":1,"type":"sbpixel16","name":"SBPixel16-A1B2","mac":"…","version":"1.0.0","build":22,"port":80}`. Its IP is the reply's source address.
+- **mDNS**: `http://sbpixel16-a1b2.local/`, services `_http._tcp` and `_sbshow._tcp` (TXT: `type`, `mac`, `version`, `build`).
+
+`firmware/SBPixel16/sb_discovery.h` is shared with the SB Player firmware (keep the copies the same). `/api/status` also reports `name` and `mac`.
+
 ### Key defaults
 
 - Refresh rate: ~40 fps (25 ms frame interval)

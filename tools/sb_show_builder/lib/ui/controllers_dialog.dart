@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../app_state.dart';
 import '../core/controllers.dart';
 import '../core/show.dart';
+import '../services/discovery.dart';
+import 'discover_dialog.dart';
 import 'online_badge.dart';
 import 'setup_sheet_dialog.dart';
 
@@ -80,7 +82,7 @@ class _ControllersDialog extends StatelessWidget {
                     SizedBox(
                       width: 220,
                       child: TextFormField(
-                        key: const ValueKey('playerIp'),
+                        key: ValueKey('playerIp${discoverRevision.value}'),
                         initialValue: show.settings.playerIp,
                         decoration: const InputDecoration(
                           labelText: 'SB Player IP (for Upload to devices)',
@@ -89,6 +91,8 @@ class _ControllersDialog extends StatelessWidget {
                         ),
                         onChanged: (v) {
                           show.settings.playerIp = v.trim();
+                          show.settings.playerMac =
+                              ''; // typed: not the found board
                           state.changed();
                         },
                       ),
@@ -139,6 +143,12 @@ class _ControllersDialog extends StatelessWidget {
         ),
       ),
       actions: [
+        if (discoverySupported)
+          TextButton.icon(
+            icon: const Icon(Icons.wifi_find),
+            label: const Text('Discover'),
+            onPressed: () => showDiscoverDialog(context, state),
+          ),
         TextButton.icon(
           icon: const Icon(Icons.add),
           label: const Text('Add controller'),
@@ -204,7 +214,7 @@ class _ControllerRow extends StatelessWidget {
             Expanded(
               flex: 3,
               child: TextFormField(
-                key: ValueKey('name${c.id}'),
+                key: ValueKey('name${c.id}#${discoverRevision.value}'),
                 initialValue: c.name,
                 decoration: InputDecoration(
                   labelText: 'Name',
@@ -220,7 +230,7 @@ class _ControllerRow extends StatelessWidget {
             Expanded(
               flex: 4,
               child: DropdownButtonFormField<String>(
-                key: ValueKey('model${c.id}'),
+                key: ValueKey('model${c.id}#${discoverRevision.value}'),
                 initialValue: model.id,
                 isExpanded: true,
                 decoration: InputDecoration(
@@ -240,7 +250,7 @@ class _ControllerRow extends StatelessWidget {
             Expanded(
               flex: 2,
               child: TextFormField(
-                key: ValueKey('ip${c.id}'),
+                key: ValueKey('ip${c.id}#${discoverRevision.value}'),
                 initialValue: c.ip,
                 decoration: InputDecoration(
                   labelText: 'IP address',
@@ -250,9 +260,17 @@ class _ControllerRow extends StatelessWidget {
                       ? 'Blank: multicast'
                       : null,
                   errorText: needsIp ? 'Needed' : null,
+                  suffixIcon: c.mac.isEmpty
+                      ? null
+                      : Tooltip(
+                          message: 'Found by Discover (MAC ${c.mac})',
+                          child: const Icon(Icons.link, size: 16),
+                        ),
                 ),
                 onChanged: (v) {
                   c.ip = v.trim();
+                  c.mac =
+                      ''; // typed by hand: no longer the board Discover found
                   edit(() {});
                 },
               ),

@@ -36,6 +36,7 @@
 #include "page_files.h"
 #include "page_sd.h"
 #include "page_test.h"
+#include "sb_discovery.h"
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -69,6 +70,9 @@ uint16_t g_fseqCount   = 0;
 uint32_t g_fseqFrame   = 0;
 uint32_t g_fseqFrames  = 0;
 char     g_fseqName[32] = {0};
+char     g_hostname[24] = "SBPixel16";
+char     g_macStr[18]   = {0};
+static SbDiscovery discovery;     // UDP + mDNS discovery for SB Show Builder
 char     g_sdError[24]  = {0};
 volatile uint8_t g_sdFormatState = SDFMT_IDLE;
 char     g_sdDeletePath[72] = {0};
@@ -279,7 +283,13 @@ void ethEvent(arduino_event_id_t event) {
     switch (event) {
     case ARDUINO_EVENT_ETH_START:
         Serial.println("ETH: started");
-        ETH.setHostname("SBPixel16");
+        {   // unique per board, so several on one network can be told apart
+            uint8_t mac[6];
+            ETH.macAddress(mac);
+            sbUniqueName(g_hostname, sizeof(g_hostname), "SBPixel16", mac);
+            sbMacString(g_macStr, sizeof(g_macStr), mac);
+        }
+        ETH.setHostname(g_hostname);
         break;
     case ARDUINO_EVENT_ETH_CONNECTED:
         Serial.println("ETH: link up");
@@ -291,6 +301,7 @@ void ethEvent(arduino_event_id_t event) {
         e131Udp.begin(E131_UDP_PORT);
         ddpUdp.begin(DDP_UDP_PORT);
         Serial.println("UDP listeners started");
+        discovery.begin("sbpixel16", g_hostname, g_macStr, FW_VERSION, FW_BUILD);
         updateOLED();
         break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
@@ -340,7 +351,9 @@ void updateOLED() {
     oled.setTextColor(SSD1306_WHITE);
 
     oled.setCursor(0, 0);
-    oled.print("SBPixel16");
+    // "SBPixel16-A1B2"; shortened to "SB16-A1B2" when a test name shares the line
+    oled.print(g_testMode > 0 && strlen(g_hostname) > 9 ? "SB16" : "SBPixel16");
+    if (const char *dash = strchr(g_hostname, '-')) oled.print(dash);
     if (g_testMode > 0) {
         oled.setCursor(58, 0);          // compact: "T:RAINBOW" fits before the SD icon
         oled.print("T:");
@@ -862,6 +875,7 @@ void loop() {
         return;
     }
 
+    if (s_ethConnected) discovery.poll();
     checkButtons();
     netMenu.tick();
     g_menuActive = netMenu.active();

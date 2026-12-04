@@ -100,6 +100,15 @@ SB Player answers `/api/status` (hover the badge for its firmware build); other
 controllers count as online when their web page answers. The badge is hidden in
 the browser version, which can't reach devices (they send no CORS headers).
 
+**Discover** (in **Controllers…**) finds SB Pixel 16s and SB Players on the
+local network (a UDP broadcast on port 48950; SB Pixel 16 build 22+, SB Player
+build 2+). For each one it shows the name, IP, firmware and MAC: **Use for…**
+puts an SB Pixel 16 on an existing controller or adds a new one, and **Use as SB
+Player** sets the player's IP. The show remembers each board's MAC, so when
+DHCP gives it a new address Discover shows the old IP and offers **Update IP**.
+Typing an IP by hand forgets the MAC. Discover doesn't cross routers, and isn't
+in the browser version.
+
 - **E1.31**: each controller gets its own run of universes. Set its **Start
   universe** and **Universe size** (1-512, default 510) in **Controllers…**;
   with the start left blank it numbers on from the previous E1.31 controller

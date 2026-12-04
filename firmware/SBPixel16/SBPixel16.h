@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      21                      // build number (bump each flashed build)
+#define FW_BUILD      22                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -192,6 +192,8 @@ extern volatile bool g_sdDeletePending;   //   ...set once g_sdDeletePath is fil
 extern uint32_t g_fseqFrame;    // current frame of the playing sequence
 extern uint32_t g_fseqFrames;   // total frames in the playing sequence
 extern char     g_fseqName[32]; // file name currently playing
+extern char     g_hostname[24]; // "SBPixel16-A1B2" (last MAC bytes): hostname, mDNS, discovery
+extern char     g_macStr[18];   // Ethernet MAC "AA:BB:CC:DD:EE:FF"
 
 // ── Global config ─────────────────────────────────────────────────────────────
 extern AppConfig cfg;
