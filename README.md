@@ -2,7 +2,7 @@
 
 [![Build Firmware](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-firmware.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-firmware.yml)
 [![KiCad Export](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/kicad-export.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/kicad-export.yml)
-[![Build SB Show Builder](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-show-builder.yml/badge.svg)](https://github.com/computergeek1507/sb_pixel_16/actions/workflows/build-show-builder.yml)
+[![Build SB Show Builder](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml/badge.svg)](https://github.com/computergeek1507/sb_show_builder/actions/workflows/build.yml)
 
 A 16-port WS2812 pixel controller built on the **ESP32-P4**. It drives all 16 LED
 strips simultaneously using the ESP32-P4's PARLIO peripheral for glitch-free parallel
@@ -53,7 +53,6 @@ This repository contains both the open-source **hardware** (KiCad 10) and the
 │   ├── net_menu.h           two-button OLED network editor
 │   ├── data/                web UI source (packed into the LittleFS image)
 │   └── page_*.h             web UI pages + REST API handlers
-├── tools/sb_show_builder/   Flutter app: build a looping SD-card show
 ├── hardware/                KiCad 10 project (schematics, PCB, libraries)
 │   └── ESP32-P4_16.*        board design files
 └── LICENSE                  CC BY-NC 4.0 (firmware)
@@ -117,7 +116,7 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | POST | `/api/reboot` | Reboot the controller |
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |
-| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); SB Show Builder sends 256 KB/s |
+| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); [SB Show Builder](https://github.com/computergeek1507/sb_show_builder) sends 256 KB/s |
 | POST | `/api/sd/format?confirm=yes` | Erase the SD card and format it FAT32 (MBR, 32 KB clusters). Runs in the background; poll `/api/status` → `sdFormat` (`running` → `ok`/`failed`). Also the **Format SD** button on the **SD Card** page |
 | GET | `/api/sd/files` | SD card contents: free space, `config.json`, and each file in `/sequences` with FSEQ details (frames, frame time, length, channels) and whether it plays. Shown on the **SD Card** page |
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
@@ -142,7 +141,7 @@ The time comes from, best first: **network time** (`ntp`, re-synced hourly) in t
 
 ### Discovery
 
-Each board names itself `SBPixel16-A1B2` from the last two bytes of its Ethernet MAC (shown at the top of the OLED), and SB Show Builder's **Discover** button finds it:
+Each board names itself `SBPixel16-A1B2` from the last two bytes of its Ethernet MAC (shown at the top of the OLED), and [SB Show Builder](https://github.com/computergeek1507/sb_show_builder)'s **Discover** button finds it:
 
 - **UDP**: send the 10 bytes `SBDISCOVER` to port **48950** (broadcast is fine). The board answers the sender with one JSON datagram: `{"sb":1,"type":"sbpixel16","name":"SBPixel16-A1B2","mac":"…","version":"1.0.0","build":22,"port":80}`. Its IP is the reply's source address.
 - **mDNS**: `http://sbpixel16-a1b2.local/`, services `_http._tcp` and `_sbshow._tcp` (TXT: `type`, `mac`, `version`, `build`).
@@ -187,15 +186,19 @@ network connection required.
   like E1.31/DDP — so brightness, color order, and grouping all still apply.
 - The OLED and the web dashboard show the mounted card and the sequence now playing.
 
-### SB Show Builder (no xLights needed)
+### SB Show Builder
 
-[`tools/sb_show_builder`](tools/sb_show_builder) is a Flutter app (Windows/macOS/Linux/web)
-that builds a looping show for this controller: pick props from the xLights vendor catalog
-or local `.xmodel` files, assign ports, choose a WLED-style effect (or an image/GIF/video)
-per prop, and write `config.json` + `sequences/*.fseq` straight to the SD card.
-**Try it in the browser:** https://computergeek1507.github.io/sb_pixel_16/ ·
-**Windows:** [latest build](https://github.com/computergeek1507/sb_pixel_16/releases/tag/show-builder-latest)
-(or a versioned release from the **Releases** page).
+[SB Show Builder](https://github.com/computergeek1507/sb_show_builder) (its own repo) is a Flutter app (Windows/macOS/Linux/web)
+that builds a looping show for this controller without xLights: pick props from the xLights
+vendor catalog or local `.xmodel` files, assign ports, choose a WLED-style effect (or an
+image/GIF/video) per prop, set a schedule, and write `config.json` + `sequences/*.fseq`
+straight to the SD card or upload them over the network. Its **xLights** page converts an
+xLights show's sequences for this controller, and **Set up an SB Pixel 16…** sends the
+port settings of a controller in an xLights show (protocol, universes, pixel counts, start
+channels, nulls, grouping, brightness, color order) straight to the board.
+**Try it in the browser:** https://computergeek1507.github.io/sb_show_builder/ ·
+**Windows:** [latest build](https://github.com/computergeek1507/sb_show_builder/releases/tag/show-builder-latest)
+(or a versioned release from its **Releases** page).
 
 ---
 

@@ -3,7 +3,7 @@
 #include <NetworkUdp.h>
 #include <ESPmDNS.h>
 
-// Network discovery for SB Show Builder.
+// Network discovery for SB Show Builder (github.com/computergeek1507/sb_show_builder).
 // The same file is in sb_pixel_16 (firmware/SBPixel16) and sb_player_esp
 // (firmware/SBPlayer): keep the two copies identical.
 //

@@ -4,7 +4,7 @@
 
 // POST /api/files?path=/sequences/show.fseq  (multipart, one file)
 //
-// Writes a file to the microSD card, so tools (SB Show Builder) can update a
+// Writes a file to the microSD card, so tools (SB Show Builder, github.com/computergeek1507/sb_show_builder) can update a
 // show over the network instead of moving the card. Only these paths are
 // accepted:
 //   /config.json            (read by loadConfigFromSD() at every boot)
