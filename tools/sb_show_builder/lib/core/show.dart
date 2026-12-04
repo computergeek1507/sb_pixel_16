@@ -11,6 +11,7 @@ import 'build_info.dart';
 import 'controllers.dart';
 import 'effects.dart';
 import 'media.dart';
+import 'schedule.dart';
 import 'shapes.dart';
 
 export 'shapes.dart';
@@ -401,7 +402,8 @@ class ShowSettings {
     this.target = ExportTarget.pixel16,
     this.playerIp = '',
     this.playerMac = '',
-  });
+    ShowSchedule? schedule,
+  }) : schedule = schedule ?? ShowSchedule();
   int seconds;
   int stepMs; // 25 = 40 fps, the controller's native refresh
   String fileName; // written as /sequences/<fileName>.fseq
@@ -413,6 +415,9 @@ class ShowSettings {
   /// MAC of the SB Player found by Discover, '' if never found.
   String playerMac;
 
+  /// When the show plays (written into config.json / schedule.json).
+  ShowSchedule schedule;
+
   int get frames => (seconds * 1000 / stepMs).round();
 
   Map<String, dynamic> toJson() => {
@@ -422,6 +427,7 @@ class ShowSettings {
     'target': target.name,
     'playerIp': playerIp,
     if (playerMac.isNotEmpty) 'playerMac': playerMac,
+    'schedule': schedule.toJson(),
   };
   factory ShowSettings.fromJson(Map<String, dynamic> j) => ShowSettings(
     seconds: (j['seconds'] as num? ?? 30).toInt().clamp(1, 600),
@@ -433,6 +439,7 @@ class ShowSettings {
     ),
     playerIp: (j['playerIp'] as String? ?? '').trim(),
     playerMac: (j['playerMac'] as String? ?? '').trim(),
+    schedule: ShowSchedule.fromJson(j['schedule']),
   );
 }
 
@@ -864,11 +871,12 @@ PortPlan planPorts(Show show) {
 /// The SD card's /config.json, for the one controller with models (or the
 /// first). Only the fields the firmware merges are written; "network" is left
 /// out on purpose so the controller keeps its IP settings.
-String buildConfigJson(PortPlan plan) {
+String buildConfigJson(PortPlan plan, [ShowSchedule? schedule]) {
   final cp = plan.used.firstOrNull ?? plan.controllers.first;
   return const JsonEncoder.withIndent('  ').convert({
     'protocol': protoFseq,
     'ports': [for (final s in cp.slots) s.toConfigJson()],
+    ...?schedule?.pixel16Json(),
   });
 }
 
@@ -971,8 +979,8 @@ String buildPlayerPlaylistJson(String name) =>
       'entries': ['$name.fseq'],
     });
 
-/// /schedule.json: start the playlist at power-on (no clock needed) and keep
-/// playing it, since no time windows are set.
-String buildPlayerScheduleJson(String name) =>
+/// /schedule.json: with no schedule, start the playlist at power-on (no clock
+/// needed) and keep playing it; otherwise one time window (see ShowSchedule).
+String buildPlayerScheduleJson(String name, [ShowSchedule? schedule]) =>
     const JsonEncoder.withIndent('  ')
-        .convert({'boot_playlist': '$name.json', 'entries': <Object>[]});
+        .convert((schedule ?? ShowSchedule()).playerJson('$name.json'));

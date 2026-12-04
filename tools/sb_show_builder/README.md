@@ -62,6 +62,16 @@ At boot the firmware merges `/config.json` from the card
 the output buffers. The network settings are not touched. The config is read
 on every boot, so delete `config.json` from the card to go back to E1.31/DDP.
 
+**Schedule** (the clock button in the bottom bar, saved with the project):
+*Loop forever* (the default, no clock needed) or *On a schedule*: a start and
+end time, the days, *Play with no time* (play or stay dark before the clock is
+set) and the time zone. An end before the start runs past midnight; start =
+end plays all day. It goes into the SB Pixel 16's `config.json` (`schedule`
+and `clock.tz`) or the SB Player's `schedule.json` (one window; the boot
+playlist covers the time before the clock is set; needs SB Player build 4).
+*Upload to devices* also sets the SB Player's time zone. The device needs
+network time or an RTC, or *Set from this computer* on its web page.
+
 Used ports are packed end to end in the FSEQ frame, in port order. Unused ports
 get 1 pixel at 0% brightness, so they stay dark.
 

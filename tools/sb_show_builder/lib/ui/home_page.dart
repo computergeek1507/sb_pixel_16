@@ -19,6 +19,7 @@ import 'model_actions.dart';
 import 'upload_dialog.dart';
 import 'layout_canvas.dart';
 import 'model_panel.dart';
+import 'schedule_dialog.dart';
 import 'shapes_dialog.dart';
 import 'vendor_browser.dart';
 
@@ -213,11 +214,11 @@ class _HomePageState extends State<HomePage> {
       Uint8List text(String s) => Uint8List.fromList(utf8.encode(s));
       return {
         if (st.target == ExportTarget.pixel16)
-          'config.json': text(buildConfigJson(plan))
+          'config.json': text(buildConfigJson(plan, st.schedule))
         else ...{
           'outputs.json': text(buildPlayerOutputsJson(plan)),
           'playlists/$name.json': text(buildPlayerPlaylistJson(name)),
-          'schedule.json': text(buildPlayerScheduleJson(name)),
+          'schedule.json': text(buildPlayerScheduleJson(name, st.schedule)),
           for (final MapEntry(key: cp, value: path) in controllerConfigPaths(
             plan,
           ).entries)
@@ -254,7 +255,7 @@ class _HomePageState extends State<HomePage> {
       return '$where\n\n'
           '  outputs.json  (one unicast E1.31 or DDP output per controller)\n'
           '  playlists/${st.fileName}.json  (repeats forever)\n'
-          '  schedule.json  (starts that playlist at power-on)\n'
+          '  schedule.json  (${st.schedule.enabled ? 'plays it ${st.schedule.summary}' : 'starts that playlist at power-on'})\n'
           '  sequences/${st.fileName}.fseq  (${st.frames} frames, ${plan.channels} channels, $mb MB)\n'
           '${paths.values.map((p) => '  $p\n').join()}'
           '${sheets.values.map((p) => '  $p  (settings to enter by hand)\n').join()}'
@@ -265,10 +266,10 @@ class _HomePageState extends State<HomePage> {
           'enter the settings from its setup sheet in its web page:\n'
           '${plan.used.map((cp) => '     ${cp.controller.name} (${cp.controller.model.label}, ${cp.multicast ? 'multicast' : cp.controller.ip}):${cp.ddp ? 'DDP from channel ${cp.channelStart + 1}' : 'E1.31 ${unis(cp)}'}\n').join()}'
           '2. Put this card in the SB Player and power it up. It imports outputs.json, '
-          'then plays ${st.fileName}.fseq in a loop, sending each controller its '
-          'channels.\n\n'
-          'schedule.json replaces any schedule already on the card. Add time windows '
-          'in the player\'s web UI if the show should only run at certain hours.'
+          'then plays ${st.fileName}.fseq ${st.schedule.enabled ? '(${st.schedule.summary})' : 'in a loop'}, '
+          'sending each controller its channels.\n\n'
+          'schedule.json replaces any schedule already on the card.'
+          '${st.schedule.enabled ? ' Set the player\'s time zone on its Config page ("Upload to devices" does it for you).' : ''}'
           '${_warningsText(plan)}';
     }
     return '$where\n\n'
@@ -277,7 +278,7 @@ class _HomePageState extends State<HomePage> {
         '  ${st.fileName}.sbshow  (this project, so you can reopen it later)\n\n'
         'Put the card in the SB Pixel 16 and power it up. It reads config.json, switches '
         'its input to FSEQ, reboots once if the port pixel counts changed, then plays '
-        '${st.fileName}.fseq in a loop forever.\n\n'
+        '${st.fileName}.fseq ${st.schedule.enabled ? 'on its schedule (${st.schedule.summary})' : 'in a loop forever'}.\n\n'
         'config.json is read on every boot, so remove it from the card to go back to '
         'E1.31/DDP. The network settings are not touched.'
         '${_warningsText(plan)}';
@@ -685,6 +686,12 @@ class _HomePageState extends State<HomePage> {
                       : '${controllers.length} controllers…',
                 ),
                 onPressed: () => showControllersDialog(context, state),
+              ),
+              TextButton.icon(
+                key: const ValueKey('scheduleBtn'),
+                icon: const Icon(Icons.schedule, size: 18),
+                label: Text(st.schedule.summary),
+                onPressed: () => showScheduleDialog(context, state),
               ),
               const SizedBox(width: 16),
               const Text('Loop length '),

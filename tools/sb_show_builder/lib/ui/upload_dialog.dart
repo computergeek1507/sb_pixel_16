@@ -129,6 +129,12 @@ class _UploadDialogState extends State<_UploadDialog> {
           'schedule.json',
           'outputs.json',
         ]);
+        if (st.schedule.enabled) {
+          // Player time zone, so the schedule's hours are local. Older
+          // firmware ignores the key.
+          _log(s, 'Setting its time zone…');
+          await d.postConfig(jsonEncode({'tz': st.schedule.tz}));
+        }
         _log(s, 'Rebooting; it imports outputs.json and starts the show.');
         await d.reboot();
         _end(s, _Status.ok);
@@ -150,7 +156,12 @@ class _UploadDialogState extends State<_UploadDialog> {
         await _sendFiles(s, d, ['sequences/$name.fseq', 'config.json']);
         _log(s, 'Saving the config…');
         await d.postConfig(utf8.decode(widget.files['config.json']!));
-        _log(s, 'Rebooting; it then loops the show.');
+        _log(
+          s,
+          st.schedule.enabled
+              ? 'Rebooting; it then plays on its schedule (${st.schedule.summary}).'
+              : 'Rebooting; it then loops the show.',
+        );
         await d.reboot();
         _end(
           s,
