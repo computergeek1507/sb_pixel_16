@@ -131,6 +131,14 @@ public:
         return ok;
     }
 
+    // Outside the show schedule: close the playing file but keep the list, so
+    // the next tick() starts again at the first sequence.
+    void rest() {
+        if (_file) _file.close();
+        _curFile = -1; _started = false;
+        g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+    }
+
     // Called from loop() when in FSEQ mode. Advances/scatters frames on the
     // sequence's own step-time cadence; between frames it does nothing.
     void tick(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {

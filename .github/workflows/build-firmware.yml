@@ -62,7 +62,8 @@ jobs:
             "ArduinoJson" \
             "Adafruit GFX Library" \
             "Adafruit SSD1306" \
-            "Adafruit BusIO"
+            "Adafruit BusIO" \
+            "RTClib"
           arduino-cli lib install --git-url https://github.com/ESP32Async/AsyncTCP
           arduino-cli lib install --git-url https://github.com/ESP32Async/ESPAsyncWebServer
 

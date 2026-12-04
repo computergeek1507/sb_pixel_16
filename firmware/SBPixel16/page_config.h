@@ -14,6 +14,20 @@ static bool validateConfig(const AppConfig &c, String &err) {
     if (c.uniSize < 1 || c.uniSize > 512) {
         err = "universeSize must be 1-512"; return false;
     }
+    if (c.schedStart >= 24 * 60 || c.schedEnd >= 24 * 60) {
+        err = "schedule start/end must be HH:MM (00:00-23:59)"; return false;
+    }
+    if (c.schedDays > 0x7F) { err = "schedule days must be 0-127 (bit 0 = Sunday)"; return false; }
+    if (c.schedEnabled && c.schedDays == 0) { err = "schedule needs at least one day"; return false; }
+    if (c.tz.length() > 63 || c.ntpServer.length() > 63) {
+        err = "time zone and NTP server must be under 64 characters"; return false;
+    }
+    {
+        String r = c.rtcType; r.toUpperCase();
+        if (r != "DS3231" && r != "PCF8523" && r != "DS1307" && r != "NONE") {
+            err = "rtc must be DS3231, PCF8523, DS1307 or none"; return false;
+        }
+    }
     if (c.dmxEnabled) {
         if (c.dmxStartCh < 1)                         { err = "dmxStartCh must be >= 1";   return false; }
         if (c.dmxChannels < 1 || c.dmxChannels > 512) { err = "dmxChannels must be 1-512"; return false; }
@@ -80,6 +94,26 @@ void api_config_post(AsyncWebServerRequest *request, uint8_t *data, size_t len,
     }
 
     saveConfig();
+    // Time zone / NTP server may have changed: loop() re-applies them.
+    if (cfg.tz != newCfg.tz || cfg.ntpServer != newCfg.ntpServer) g_clockReconfig = true;
+    request->send(200, "application/json", "{\"ok\":true}");
+}
+
+// ── POST /api/time?epoch=N ────────────────────────────────────────────────────
+// Sets the clock (and the RTC, if fitted) from the browser's time: for shows
+// on a network with no time server.
+
+void api_time_post(AsyncWebServerRequest *request) {
+    if (!request->hasParam("epoch")) {
+        request->send(400, "application/json", "{\"error\":\"add ?epoch=<unix seconds>\"}");
+        return;
+    }
+    long long t = atoll(request->getParam("epoch")->value().c_str());
+    if (t < (long long)CLOCK_MIN_VALID || t > 4102444800LL) {   // 2024..2100
+        request->send(400, "application/json", "{\"error\":\"epoch out of range\"}");
+        return;
+    }
+    showClock.setManual((time_t)t);
     request->send(200, "application/json", "{\"ok\":true}");
 }
 

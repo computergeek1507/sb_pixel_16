@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SBPixel16 — Schedule</title>
+<style>
+  body  { font-family: sans-serif; margin: 2em; background: #1a1a2e; color: #e0e0e0; }
+  h1    { color: #e94560; }
+  h2    { color: #e94560; font-size: 1.05em; margin: 0 0 .6em; }
+  nav a { color: #e94560; margin-right: 1.5em; text-decoration: none; font-weight: bold; }
+  .card { background: #16213e; border-radius: 8px; padding: 1.5em; margin-top: 1.5em; max-width: 700px; }
+  .stat { display: flex; justify-content: space-between; align-items: center; padding: .5em 0;
+          border-bottom: 1px solid #0f3460; gap: 1em; }
+  .stat:last-child { border-bottom: none; }
+  .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; background: #0f3460; font-size: .85em; }
+  .ok   { background: #1e5631; }
+  .bad  { background: #7a1e2e; }
+  label { cursor: pointer; }
+  input, select { background: #0f3460; color: #e0e0e0; border: 1px solid #1f4a8a; border-radius: 4px;
+                  padding: .35em .5em; font-size: .95em; }
+  input[type=checkbox], input[type=radio] { accent-color: #e94560; }
+  .days label { margin-right: .8em; white-space: nowrap; }
+  button { padding: .5em 1.4em; background: #e94560; color: #fff; border: none;
+           border-radius: 4px; cursor: pointer; font-size: .95em; }
+  button.plain { background: #0f3460; }
+  .note { font-size: .85em; color: #aaa; }
+  .warn { color: #f8b84e; }
+  #msg  { min-height: 1.2em; margin-top: 1em; }
+  .dim  { opacity: .45; pointer-events: none; }
+</style>
+</head>
+<body>
+<h1>SBPixel16</h1>
+<nav>
+  <a href="index.html">Dashboard</a>
+  <a href="ports.html">Ports</a>
+  <a href="network.html">Network</a>
+  <a href="schedule.html">Schedule</a>
+  <a href="test.html">Test</a>
+  <a href="sd.html">SD Card</a>
+  <a href="ota.html">OTA</a>
+</nav>
+
+<div class="card">
+  <h2>Show schedule (SD card / FSEQ mode)</h2>
+  <div class="note warn" id="notFseq" style="display:none">The controller is in <b id="proto"></b> mode;
+    the schedule only applies when it plays sequences from the SD card (FSEQ mode).</div>
+  <div class="stat"><span>Now</span><span id="show" class="badge">—</span></div>
+  <div class="stat">
+    <span>When to play</span>
+    <span>
+      <label><input type="radio" name="mode" value="loop" checked> Loop forever</label>
+      &nbsp;
+      <label><input type="radio" name="mode" value="sched"> On a schedule</label>
+    </span>
+  </div>
+  <div id="schedBox">
+    <div class="stat">
+      <span>Start / end</span>
+      <span><input type="time" id="start" value="17:00"> to <input type="time" id="end" value="23:00"></span>
+    </div>
+    <div class="stat">
+      <span>Days</span>
+      <span class="days" id="days"></span>
+    </div>
+    <div class="stat">
+      <span><label><input type="checkbox" id="playNoTime" checked> Play with no time</label></span>
+      <span class="note">When the clock isn't set yet (no RTC, no network time): play anyway, or stay dark.</span>
+    </div>
+    <p class="note">An end before the start runs past midnight (e.g. 18:00 to 01:00); it belongs to the
+      day it starts on. Start = end plays all day on the ticked days. Outside the window the lights are
+      off, and each window starts again at the first sequence.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Clock</h2>
+  <div class="stat"><span>Time</span><span><span id="now">—</span> <span id="src" class="badge">—</span></span></div>
+  <div class="stat">
+    <span>Time zone</span>
+    <span>
+      <select id="tzSel"></select>
+      <input id="tz" size="28" style="display:none" placeholder="POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0">
+    </span>
+  </div>
+  <div class="stat">
+    <span>Network time server</span>
+    <span><input id="ntp" size="22" placeholder="blank = none"></span>
+  </div>
+  <div class="stat">
+    <span>RTC module <span class="note">(on the OLED's I2C pins)</span></span>
+    <span>
+      <select id="rtc">
+        <option value="DS3231">DS3231</option>
+        <option value="PCF8523">PCF8523</option>
+        <option value="DS1307">DS1307</option>
+        <option value="none">None</option>
+      </select>
+      <span id="rtcFound" class="badge">—</span>
+    </span>
+  </div>
+  <div class="stat">
+    <span class="note">For a network with no time server: set the clock (and the RTC) from this
+      computer's time.</span>
+    <button class="plain" onclick="setFromComputer()">Set from this computer</button>
+  </div>
+</div>
+
+<div class="card">
+  <button onclick="save()">Save</button>
+  <span class="note">&nbsp;Changing the RTC type takes effect after a reboot.</span>
+  <div id="msg"></div>
+</div>
+
+<script>
+const TZ = [
+  ['US Eastern',  'EST5EDT,M3.2.0,M11.1.0'],
+  ['US Central',  'CST6CDT,M3.2.0,M11.1.0'],
+  ['US Mountain', 'MST7MDT,M3.2.0,M11.1.0'],
+  ['Arizona',     'MST7'],
+  ['US Pacific',  'PST8PDT,M3.2.0,M11.1.0'],
+  ['Alaska',      'AKST9AKDT,M3.2.0,M11.1.0'],
+  ['Hawaii',      'HST10'],
+  ['UK / Ireland','GMT0BST,M3.5.0/1,M10.5.0'],
+  ['Central Europe','CET-1CEST,M3.5.0,M10.5.0/3'],
+  ['Australia Eastern','AEST-10AEDT,M10.1.0,M4.1.0/3'],
+  ['UTC',         'UTC0'],
+  ['Custom…',     ''],
+];
+const DAYS = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const el = id => document.getElementById(id);
+let rtcAtLoad = '';
+
+el('days').innerHTML = DAYS.map((d, i) =>
+  `<label><input type="checkbox" data-day="${i}" checked> ${d}</label>`).join('');
+el('tzSel').innerHTML = TZ.map(([n, v], i) => `<option value="${i}">${n}</option>`).join('');
+el('tzSel').onchange = () => {
+  const v = TZ[+el('tzSel').value][1];
+  el('tz').style.display = v ? 'none' : '';
+  if (v) el('tz').value = v;
+};
+document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = showMode);
+function showMode() {
+  const sched = document.querySelector('input[name=mode]:checked').value === 'sched';
+  el('schedBox').classList.toggle('dim', !sched);
+}
+
+function load() {
+  fetch('/api/config').then(r => r.json()).then(c => {
+    const s = c.schedule || {}, k = c.clock || {};
+    document.querySelector(`input[name=mode][value=${s.enabled ? 'sched' : 'loop'}]`).checked = true;
+    showMode();
+    if (s.start) el('start').value = s.start;
+    if (s.end) el('end').value = s.end;
+    const mask = s.days ?? 127;
+    document.querySelectorAll('[data-day]').forEach(b => b.checked = !!(mask & (1 << b.dataset.day)));
+    el('playNoTime').checked = s.playNoTime ?? true;
+    const tz = k.tz ?? TZ[0][1];
+    let i = TZ.findIndex(t => t[1] === tz);
+    if (i < 0) i = TZ.length - 1;
+    el('tzSel').value = i;
+    el('tz').value = tz;
+    el('tz').style.display = TZ[i][1] ? 'none' : '';
+    el('ntp').value = k.ntp ?? '';
+    el('rtc').value = k.rtc ?? 'DS3231';
+    rtcAtLoad = el('rtc').value;
+  }).catch(() => el('msg').textContent = 'Could not load the settings.');
+}
+
+const SHOW = {
+  'always': ['Loop forever', 'ok'], 'on': ['Playing (in schedule)', 'ok'],
+  'off': ['Off (outside schedule)', ''], 'no time, playing': ['No time yet: playing', 'ok'],
+  'no time, dark': ['No time yet: dark', 'bad'],
+};
+function poll() {
+  fetch('/api/status').then(r => r.json()).then(d => {
+    el('notFseq').style.display = d.protocol === 'fseq' ? 'none' : '';
+    el('proto').textContent = (d.protocol || '').toUpperCase();
+    const [t, cls] = SHOW[d.show] || [d.show, ''];
+    el('show').textContent = d.protocol === 'fseq' ? t : 'n/a';
+    el('show').className = 'badge ' + (d.protocol === 'fseq' ? cls : '');
+    el('now').textContent = d.localTime || 'not set';
+    el('src').textContent = {rtc: 'from RTC', ntp: 'network time', manual: 'set by hand', kept: 'kept over restart', none: 'unknown'}[d.timeSource] || d.timeSource;
+    el('src').className = 'badge ' + (d.timeSource === 'none' ? 'bad' : 'ok');
+    el('rtcFound').textContent = d.rtc ? 'found' : 'not found';
+    el('rtcFound').className = 'badge ' + (d.rtc ? 'ok' : '');
+  }).catch(() => {});
+}
+
+function save() {
+  let mask = 0;
+  document.querySelectorAll('[data-day]').forEach(b => { if (b.checked) mask |= 1 << b.dataset.day; });
+  const sched = document.querySelector('input[name=mode]:checked').value === 'sched';
+  if (sched && !mask) { el('msg').textContent = 'Tick at least one day.'; return; }
+  const body = {
+    schedule: { enabled: sched, start: el('start').value, end: el('end').value,
+                days: mask, playNoTime: el('playNoTime').checked },
+    clock: { tz: el('tz').value.trim() || 'UTC0', ntp: el('ntp').value.trim(), rtc: el('rtc').value },
+  };
+  fetch('/api/config', { method: 'POST', headers: {'Content-Type': 'application/json'},
+                         body: JSON.stringify(body) })
+    .then(r => r.json().then(j => {
+      if (!r.ok) throw new Error(j.error || r.status);
+      el('msg').textContent = 'Saved.' + (el('rtc').value !== rtcAtLoad
+        ? ' Reboot for the new RTC type.' : '');
+      rtcAtLoad = el('rtc').value;
+      poll();
+    }))
+    .catch(e => el('msg').textContent = 'Save failed: ' + e.message);
+}
+
+function setFromComputer() {
+  const epoch = Math.floor(Date.now() / 1000);
+  fetch('/api/time?epoch=' + epoch, { method: 'POST' })
+    .then(r => r.json().then(j => {
+      if (!r.ok) throw new Error(j.error || r.status);
+      el('msg').textContent = 'Clock set.';
+      poll();
+    }))
+    .catch(e => el('msg').textContent = 'Could not set the clock: ' + e.message);
+}
+
+load(); poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

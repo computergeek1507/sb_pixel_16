@@ -30,6 +30,7 @@
 #include "dmx_output.h"
 #include "fseq_player.h"
 #include "net_menu.h"
+#include "show_clock.h"
 #include "page_index.h"
 #include "page_config.h"
 #include "page_ota.h"
@@ -72,7 +73,10 @@ uint32_t g_fseqFrames  = 0;
 char     g_fseqName[32] = {0};
 char     g_hostname[24] = "SBPixel16";
 char     g_macStr[18]   = {0};
-static SbDiscovery discovery;     // UDP + mDNS discovery for SB Show Builder
+static SbDiscovery discovery;
+ShowClock     showClock;                // time of day for the FSEQ schedule
+volatile uint8_t g_showState   = SHOW_ALWAYS;
+volatile bool    g_clockReconfig = false;     // UDP + mDNS discovery for SB Show Builder
 char     g_sdError[24]  = {0};
 volatile uint8_t g_sdFormatState = SDFMT_IDLE;
 char     g_sdDeletePath[72] = {0};
@@ -133,6 +137,18 @@ void configToJSON(String &out) {
     doc["dmxStartCh"]  = cfg.dmxStartCh;
     doc["dmxChannels"] = cfg.dmxChannels;
 
+    JsonObject sch     = doc["schedule"].to<JsonObject>();
+    sch["enabled"]     = cfg.schedEnabled;
+    sch["start"]       = formatHhMm(cfg.schedStart);
+    sch["end"]         = formatHhMm(cfg.schedEnd);
+    sch["days"]        = cfg.schedDays;
+    sch["playNoTime"]  = cfg.playNoTime;
+
+    JsonObject clk     = doc["clock"].to<JsonObject>();
+    clk["tz"]          = cfg.tz;
+    clk["ntp"]         = cfg.ntpServer;
+    clk["rtc"]         = cfg.rtcType;
+
     serializeJson(doc, out);
 }
 
@@ -167,6 +183,26 @@ bool jsonToConfig(const String &json) {
     if (doc["dmxEnabled"].is<bool>())  cfg.dmxEnabled  = doc["dmxEnabled"].as<bool>();
     if (doc["dmxStartCh"].is<int>())   cfg.dmxStartCh  = doc["dmxStartCh"].as<uint32_t>();
     if (doc["dmxChannels"].is<int>())  cfg.dmxChannels = doc["dmxChannels"].as<uint16_t>();
+
+    // Schedule: a malformed time becomes 0xFFFF, which validateConfig rejects.
+    JsonObject sch = doc["schedule"];
+    if (!sch.isNull()) {
+        if (sch["enabled"].is<bool>())        cfg.schedEnabled = sch["enabled"].as<bool>();
+        if (sch["start"].is<const char*>()) {
+            int m = parseHhMm(sch["start"]); cfg.schedStart = m < 0 ? 0xFFFF : m;
+        }
+        if (sch["end"].is<const char*>()) {
+            int m = parseHhMm(sch["end"]);   cfg.schedEnd   = m < 0 ? 0xFFFF : m;
+        }
+        if (sch["days"].is<int>())            cfg.schedDays  = (uint8_t)min(sch["days"].as<int>(), 255);
+        if (sch["playNoTime"].is<bool>())     cfg.playNoTime = sch["playNoTime"].as<bool>();
+    }
+    JsonObject clk = doc["clock"];
+    if (!clk.isNull()) {
+        if (clk["tz"].is<const char*>())  cfg.tz        = clk["tz"].as<String>();
+        if (clk["ntp"].is<const char*>()) cfg.ntpServer = clk["ntp"].as<String>();
+        if (clk["rtc"].is<const char*>()) cfg.rtcType   = clk["rtc"].as<String>();
+    }
 
     return true;
 }
@@ -302,6 +338,7 @@ void ethEvent(arduino_event_id_t event) {
         ddpUdp.begin(DDP_UDP_PORT);
         Serial.println("UDP listeners started");
         discovery.begin("sbpixel16", g_hostname, g_macStr, FW_VERSION, FW_BUILD);
+        showClock.startNtp(cfg.ntpServer, cfg.tz);
         updateOLED();
         break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
@@ -373,18 +410,51 @@ void updateOLED() {
     if (cfg.protocol == PROTO_FSEQ) {
         oled.print("FSEQ  FPS:");
         oled.print(g_fps);
+        // Row 27: what's playing (or why not). Row 36: the time and the
+        // schedule. Row 45 is the voltages, below.
         oled.setCursor(0, 27);
         if (g_sdFormatState == SDFMT_RUNNING) oled.print("Formatting SD...");
         else if (!g_sdMounted)    oled.print(strcmp(g_sdError, "unformatted") == 0
                                              ? "SD: not FAT32" : "No SD card");
         else if (g_fseqCount == 0) oled.print("No sequences");
-        else {
+        else if (g_showState == SHOW_OFF)        oled.print("Show off (schedule)");
+        else if (g_showState == SHOW_NOTIME_OFF) oled.print("Dark: clock not set");
+        else if (g_fseqName[0]) {
+            // Playing: a circle with a hand that turns a quarter each redraw
+            // (once a second), at the right end of the row.
+            const int cx = 123, cy = 30;
+            static const int8_t hand[4][2] = { {0, -3}, {3, 0}, {0, 3}, {-3, 0} };
+            const int8_t *h = hand[(millis() / 1000) % 4];
+            oled.drawCircle(cx, cy, 4, SSD1306_WHITE);
+            oled.drawLine(cx, cy, cx + h[0], cy + h[1], SSD1306_WHITE);
             const char *slash = strrchr(g_fseqName, '/');   // file name only
-            oled.print(slash ? slash + 1 : g_fseqName);
-            oled.setCursor(0, 45);
-            oled.print(g_fseqFrame);
-            oled.print("/");
-            oled.print(g_fseqFrames);
+            char name[20];                                  // 19 columns, then the spinner
+            strlcpy(name, slash ? slash + 1 : g_fseqName, sizeof(name));
+            oled.print(name);
+        }
+
+        // "Fri 12:25  Loop" / "12:25 on til 23:00" / "12:25 off til 17:00"
+        char row36[22];
+        if (showClock.valid()) {
+            time_t now = time(nullptr);
+            struct tm t;
+            localtime_r(&now, &t);
+            if (!cfg.schedEnabled) {
+                strftime(row36, sizeof(row36), "%a %H:%M  Loop", &t);
+            } else {
+                bool on = g_showState == SHOW_ON;
+                snprintf(row36, sizeof(row36), "%02d:%02d %s %s", t.tm_hour, t.tm_min,
+                         on ? "on til" : "off til",
+                         formatHhMm(on ? cfg.schedEnd : cfg.schedStart).c_str());
+            }
+        } else {
+            strlcpy(row36, !cfg.schedEnabled ? "Loop (no clock)"
+                         : cfg.playNoTime   ? "No clock: playing"
+                                            : "No clock: set time", sizeof(row36));
+        }
+        if (g_testMode != 5 && g_testMode != 7) {   // test modes 5/7 use this row
+            oled.setCursor(0, 36);
+            oled.print(row36);
         }
     } else {
         oled.print(cfg.protocol == PROTO_DDP ? "DDP" : "E1.31");
@@ -396,7 +466,7 @@ void updateOLED() {
         oled.print(cfg.protocol == PROTO_DDP ? g_ddpPackets : g_e131Packets);
     }
 
-    oled.setCursor(0, 36);
+    oled.setCursor(0, 45);
     char vbuf[22];
     snprintf(vbuf, sizeof(vbuf), "V1:%u.%02uV V2:%u.%02uV",
              g_vin1_mv / 1000, (g_vin1_mv % 1000) / 10,
@@ -404,7 +474,7 @@ void updateOLED() {
     oled.print(vbuf);
 
     if (g_testMode == 5) {
-        oled.setCursor(0, 45);
+        oled.setCursor(0, 36);
         oled.print("Port ");
         oled.print(g_testPort + 1);
         oled.print(g_testPort % 2 == 0 ? " RED" : " BLUE");
@@ -412,7 +482,7 @@ void updateOLED() {
         char cbuf[22];
         snprintf(cbuf, sizeof(cbuf), "Port %u #%06lX", g_testSinglePort + 1,
                  (unsigned long)g_testColor);
-        oled.setCursor(0, 45);
+        oled.setCursor(0, 36);
         oled.print(cbuf);
     }
 
@@ -789,6 +859,7 @@ void powerUpTest() {
 void setupWebServer() {
     web.on("/api/status", HTTP_GET, get_status);
     web.on("/api/config", HTTP_GET, api_config_get);
+    web.on("/api/time",   HTTP_POST, api_time_post);
 
     web.on("/api/config", HTTP_POST,
         [](AsyncWebServerRequest *req) {},
@@ -838,11 +909,23 @@ void setup() {
     // first so it keeps its DMA. Gives SD status in the web UI and enables FSEQ.
     fseq.begin();
     loadConfigFromSD();    // optional /config.json on the card overrides LittleFS
+    showClock.begin(cfg.rtcType, cfg.tz);  // RTC shares the OLED's I2C bus
     powerUpTest();
     setupEthernet();
     setupWebServer();
 
     Serial.println("Setup complete");
+}
+
+// What the FSEQ player should do now. Only FSEQ mode has a schedule; with it
+// off the show loops forever and the time doesn't matter.
+static uint8_t currentShowState() {
+    if (cfg.protocol != PROTO_FSEQ || !cfg.schedEnabled) return SHOW_ALWAYS;
+    if (!showClock.valid()) return cfg.playNoTime ? SHOW_NOTIME_ON : SHOW_NOTIME_OFF;
+    time_t now = time(nullptr);
+    struct tm t;
+    localtime_r(&now, &t);
+    return scheduleActive(t, cfg.schedStart, cfg.schedEnd, cfg.schedDays) ? SHOW_ON : SHOW_OFF;
 }
 
 static uint32_t s_refreshTimer = 0;
@@ -876,6 +959,12 @@ void loop() {
     }
 
     if (s_ethConnected) discovery.poll();
+    showClock.loop();
+    if (g_clockReconfig) {             // time zone / NTP server changed
+        g_clockReconfig = false;
+        showClock.setTimeZone(cfg.tz);
+        if (s_ethConnected) showClock.startNtp(cfg.ntpServer, cfg.tz);
+    }
     checkButtons();
     netMenu.tick();
     g_menuActive = netMenu.active();
@@ -894,7 +983,18 @@ void loop() {
     if (g_testMode == 0) {
         if (cfg.protocol == PROTO_FSEQ) {
             fseq.begin();      // lazy mount on first FSEQ use (no-op after first)
-            fseq.tick(rawBuf, cfg, dmxBuf);
+            // The schedule: outside its window the show rests, dark, and the
+            // next window starts again at the first sequence.
+            static bool s_resting = false;
+            if (showPlays(g_showState)) {
+                s_resting = false;
+                fseq.tick(rawBuf, cfg, dmxBuf);
+            } else if (!s_resting) {
+                s_resting = true;
+                fseq.rest();
+                memset(rawBuf, 0, sizeof(rawBuf));
+                memset(dmxBuf, 0, sizeof(dmxBuf));
+            }
         } else if (s_ethConnected) {
             if (cfg.protocol == PROTO_E131) parseE131();
             else                            parseDDP();
@@ -917,6 +1017,7 @@ void loop() {
     }
 
     if (now - s_fpsTimer >= 1000) {
+        g_showState  = currentShowState();
         g_fps        = s_frameCount;
         s_frameCount = 0;
         s_fpsTimer   = now;

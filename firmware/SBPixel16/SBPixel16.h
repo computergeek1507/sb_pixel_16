@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      22                     // build number (bump each flashed build)
+#define FW_BUILD      23                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -145,6 +145,17 @@ typedef struct {
     bool     dmxEnabled  = false;
     uint32_t dmxStartCh  = 1;
     uint16_t dmxChannels = 512;
+    // FSEQ (play) mode schedule; ignored in E1.31/DDP mode. Off = loop
+    // forever, the original behavior, which needs no clock.
+    bool     schedEnabled = false;
+    uint16_t schedStart   = 17 * 60;  // minutes after midnight, local time
+    uint16_t schedEnd     = 23 * 60;  // == start: all day
+    uint8_t  schedDays    = 0x7F;     // bit 0 = Sunday ... bit 6 = Saturday
+    bool     playNoTime   = true;     // play while the time is unknown
+    // Clock (see show_clock.h)
+    String   tz        = "EST5EDT,M3.2.0,M11.1.0"; // POSIX TZ (US Eastern)
+    String   ntpServer = "pool.ntp.org";           // "" = no network time
+    String   rtcType   = "DS3231";                 // DS3231 / PCF8523 / DS1307 / none
 
 #define DMX_TX_PIN 54
 } AppConfig;

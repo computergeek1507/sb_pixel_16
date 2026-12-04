@@ -122,6 +122,23 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | GET | `/api/sd/files` | SD card contents: free space, `config.json`, and each file in `/sequences` with FSEQ details (frames, frame time, length, channels) and whether it plays. Shown on the **SD Card** page |
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
 | POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
+| POST | `/api/time?epoch=N` | Set the clock (and the RTC, if fitted) to unix time `N`. The **Schedule** page's *Set from this computer* uses it, for a network with no time server |
+
+### Show schedule (FSEQ mode)
+
+In FSEQ mode (playing sequences from the SD card) the controller either **loops forever**, the default, which needs no clock, or plays **on a schedule**: a start and end time on chosen days of the week. Set it on the **Schedule** page, or in `config.json`:
+
+```json
+"schedule": { "enabled": true, "start": "17:00", "end": "23:00", "days": 127, "playNoTime": true },
+"clock":    { "tz": "EST5EDT,M3.2.0,M11.1.0", "ntp": "pool.ntp.org", "rtc": "DS3231" }
+```
+
+- `days` is a bit mask, bit 0 = Sunday … bit 6 = Saturday (127 = every day). An end before the start runs past midnight and belongs to the day it starts on; start = end plays all day.
+- Outside the window the outputs are dark, and each window starts again at the first sequence.
+- **Play with no time** (`playNoTime`): what to do while the clock isn't set — play anyway (default) or stay dark.
+- The schedule is ignored in E1.31 and DDP mode.
+
+The time comes from, best first: **network time** (`ntp`, re-synced hourly) in the POSIX time zone `tz` (daylight saving included); an **RTC module** (`rtc`: DS3231, PCF8523, DS1307 or `none`) wired to the OLED's I2C pins (GPIO7 SDA / GPIO8 SCL), read at boot and set whenever network time or the web page sets the clock, so the schedule survives power cuts with no network; or **Set from this computer** on the Schedule page. The clock also survives a software restart (reboot, OTA). `/api/status` reports `localTime`, `timeSource` (`ntp`, `rtc`, `manual`, `kept`, `none`), `rtc` (found), `schedule` and `show` (`always`, `on`, `off`, `no time, playing`, `no time, dark`). The OLED shows a spinner next to the playing sequence, and a line with the time and schedule: "Fri 12:25  Loop", "12:25 on til 23:00" or "12:25 off til 17:00".
 
 ### Discovery
 
