@@ -116,11 +116,12 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 | POST | `/api/reboot` | Reboot the controller |
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |
-| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); [SB Show Builder](https://github.com/computergeek1507/sb_show_builder) sends 256 KB/s |
+| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` (applied once at the next boot, then renamed `config_old.json`) or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); [SB Show Builder](https://github.com/computergeek1507/sb_show_builder) sends 256 KB/s |
 | POST | `/api/sd/format?confirm=yes` | Erase the SD card and format it FAT32 (MBR, 32 KB clusters). Runs in the background; poll `/api/status` → `sdFormat` (`running` → `ok`/`failed`). Also the **Format SD** button on the **SD Card** page |
 | GET | `/api/sd/files` | SD card contents: free space, `config.json`, and each file in `/sequences` with FSEQ details (frames, frame time, length, channels) and whether it plays. Shown on the **SD Card** page |
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
 | POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
+| POST | `/api/trigger?input=1\|2` | Fire trigger input 1 (GPIO22) or 2 (GPIO23) as if it closed. The result shows as `trigger` in `/api/status`. Also the **Test** buttons on the **Inputs** page |
 | POST | `/api/time?epoch=N` | Set the clock (and the RTC, if fitted) to unix time `N`. The **Schedule** page's *Set from this computer* uses it, for a network with no time server |
 
 ### Show schedule (FSEQ mode)
@@ -138,6 +139,21 @@ In FSEQ mode (playing sequences from the SD card) the controller either **loops 
 - The schedule is ignored in E1.31 and DDP mode.
 
 The time comes from, best first: **network time** (`ntp`, re-synced hourly) in the POSIX time zone `tz` (daylight saving included); an **RTC module** (`rtc`: DS3231, PCF8523, DS1307 or `none`) wired to the OLED's I2C pins (GPIO7 SDA / GPIO8 SCL), read at boot and set whenever network time or the web page sets the clock, so the schedule survives power cuts with no network; or **Set from this computer** on the Schedule page. The clock also survives a software restart (reboot, OTA). `/api/status` reports `localTime`, `timeSource` (`ntp`, `rtc`, `manual`, `kept`, `none`), `rtc` (found), `schedule` and `show` (`always`, `on`, `off`, `no time, playing`, `no time, dark`). The OLED shows a spinner next to the playing sequence, and a line with the time and schedule: "Fri 12:25  Loop", "12:25 on til 23:00" or "12:25 off til 17:00".
+
+### Trigger inputs (GPIO22 / GPIO23)
+
+The 4-pin **GPIO** header J19 has two trigger inputs: pin 3 = GPIO22 (input 1), pin 1 = GPIO23 (input 2), pins 2 and 4 = GND. They are active low with internal pull-ups, so wire a button, PIR or relay contact from an input to GND. An input fires when it closes (debounced, once per press). On the **Inputs** page, or in `config.json`, each input can:
+
+- **play a sequence** from the SD card once (`action` 1, `fseq`). It plays over whatever is showing (the SD playlist, E1.31 or DDP; network data is dropped meanwhile), even outside the schedule, then the show carries on. In FSEQ mode the sequence it interrupted starts again from its top. Firing again while it plays starts it over.
+- **run an FPP preset slot** (`action` 2, `slot` 1-255): `POST http://<fppHost>/api/command` with FPP's *Trigger Command Preset Slot* command, which runs the Command Preset with that **Preset Slot** number (FPP: Content Setup > Command Presets).
+
+```json
+"triggers": { "fppHost": "192.168.1.50",
+              "inputs": [ { "action": 1, "fseq": "/sequences/door.fseq", "slot": 1 },
+                          { "action": 2, "fseq": "", "slot": 3 } ] }
+```
+
+`/api/status` reports `inputs` (`[true, false]` = input 1 closed) and `trigger`, the last event, such as "GPIO23: FPP 192.168.1.50 preset slot 3: Preset Triggered".
 
 ### Discovery
 
@@ -185,6 +201,13 @@ network connection required.
 - **Channel mapping:** frame channels map to ports by each port's **Start Ch.**, exactly
   like E1.31/DDP — so brightness, color order, and grouping all still apply.
 - The OLED and the web dashboard show the mounted card and the sequence now playing.
+- **`config.json` on the card** (written by SB Show Builder, or by hand) is merged over
+  the saved settings at the next boot, saved, then renamed to **`config_old.json`**, so it
+  is applied once: changes made later on the web pages (e.g. switching to E1.31) stay until
+  a new `config.json` is written. The SD Card page shows it as *Applied*.
+  If the board boots with no saved settings (or only the factory defaults), it restores
+  them from `config_old.json`. Flashing a new filesystem image over OTA keeps the
+  running settings.
 
 ### SB Show Builder
 

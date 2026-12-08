@@ -7,7 +7,8 @@
 // Writes a file to the microSD card, so tools (SB Show Builder, github.com/computergeek1507/sb_show_builder) can update a
 // show over the network instead of moving the card. Only these paths are
 // accepted:
-//   /config.json            (read by loadConfigFromSD() at every boot)
+//   /config.json            (applied by loadConfigFromSD() at the next boot, then
+//                            renamed to /config_old.json)
 //   /sequences/<name>.fseq
 // The data goes to <path>.part first and replaces <path> only when the whole
 // upload arrived. Pixel output pauses during the upload (g_otaActive), and the

@@ -17,11 +17,23 @@ void api_ota_firmware_upload(AsyncWebServerRequest *req, const String &filename,
     otaUpload(req, index, data, len, final, U_FLASH);
 }
 
+void saveConfig();   // in the .ino
+
+// The new image replaces the whole LittleFS partition, saved settings
+// (/config.json) included, so write the running settings back into it.
 void api_ota_filesystem_upload(AsyncWebServerRequest *req, const String &filename,
                                size_t index, uint8_t *data, size_t len, bool final)
 {
     if (index == 0) LittleFS.end();
     otaUpload(req, index, data, len, final, U_SPIFFS);
+    if (final && !Update.hasError()) {
+        if (LittleFS.begin(false)) {
+            saveConfig();
+            Serial.println("OTA: settings kept in the new filesystem");
+        } else {
+            Serial.println("OTA: new filesystem won't mount; settings not kept");
+        }
+    }
 }
 
 static void otaUpload(AsyncWebServerRequest*, size_t index,

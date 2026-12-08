@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      23                     // build number (bump each flashed build)
+#define FW_BUILD      27                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -84,6 +84,7 @@
 #define SD_PWR_PIN  45      // Q1 high-side P-FET: drive LOW to power the card
 #define FSEQ_DIR    "/sequences"   // sequences played in a loop from here
 #define SD_CONFIG_FILE "/config.json"   // optional config override, SD card root
+#define SD_CONFIG_USED "/config_old.json"  // ...renamed to this once applied
 
 // ── ADC inputs ────────────────────────────────────────────────────────────────
 #define VIN1_PIN    20   // VIN1_ADC
@@ -101,6 +102,17 @@
 #define LONGPRESS_MS    1500   // hold BTN1 this long to open the OLED network menu
 #define REPEAT_DELAY_MS  500   // hold-to-repeat: delay before auto-repeat starts
 #define REPEAT_RATE_MS   120   // hold-to-repeat: interval between repeats
+
+// ── Trigger inputs (J19 "GPIO" header: pin 1 = GPIO23, pin 3 = GPIO22, 2/4 GND)
+// Active LOW with the internal pull-up: a switch or relay contact to GND fires
+// the input's action when it closes.
+#define TRIG_COUNT        2
+#define TRIG1_PIN        22   // J19 pin 3
+#define TRIG2_PIN        23   // J19 pin 1
+#define TRIG_DEBOUNCE_MS 30
+#define TRIG_NONE         0   // do nothing
+#define TRIG_FSEQ         1   // play an FSEQ file from the SD card once
+#define TRIG_PRESET       2   // tell FPP to run a Command Preset slot
 
 // ── Pixel output limits ───────────────────────────────────────────────────────
 #define MAX_NULL_PIXELS  50    // max null/sacrificial pixels per port
@@ -156,6 +168,13 @@ typedef struct {
     String   tz        = "EST5EDT,M3.2.0,M11.1.0"; // POSIX TZ (US Eastern)
     String   ntpServer = "pool.ntp.org";           // "" = no network time
     String   rtcType   = "DS3231";                 // DS3231 / PCF8523 / DS1307 / none
+    // Trigger inputs (see TRIG1_PIN): what each does, and the FPP to tell.
+    struct {
+        uint8_t action = TRIG_NONE;  // TRIG_NONE / TRIG_FSEQ / TRIG_PRESET
+        String  fseq;                // SD path, e.g. "/sequences/door.fseq"
+        uint8_t slot   = 1;          // FPP Command Preset slot, 1-255
+    } triggers[TRIG_COUNT];
+    String   fppHost   = "";        // FPP's IP or host name (optionally :port)
 
 #define DMX_TX_PIN 54
 } AppConfig;
@@ -204,7 +223,8 @@ extern uint32_t g_fseqFrame;    // current frame of the playing sequence
 extern uint32_t g_fseqFrames;   // total frames in the playing sequence
 extern char     g_fseqName[32]; // file name currently playing
 extern char     g_hostname[24]; // "SBPixel16-A1B2" (last MAC bytes): hostname, mDNS, discovery
-extern char     g_macStr[18];   // Ethernet MAC "AA:BB:CC:DD:EE:FF"
+extern char     g_macStr[18];
+extern char     g_trigStatus[96];  // last trigger input event, for /api/status   // Ethernet MAC "AA:BB:CC:DD:EE:FF"
 
 // ── Global config ─────────────────────────────────────────────────────────────
 extern AppConfig cfg;

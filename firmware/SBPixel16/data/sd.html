@@ -37,6 +37,7 @@
   <a href="ports.html">Ports</a>
   <a href="network.html">Network</a>
   <a href="schedule.html">Schedule</a>
+  <a href="inputs.html">Inputs</a>
   <a href="test.html">Test</a>
   <a href="sd.html">SD Card</a>
   <a href="ota.html">OTA</a>
@@ -92,7 +93,8 @@ function load() {
       card.className = 'badge ok';
       el('space').textContent = fmtMB(d.freeMB) + ' free of ' + fmtMB(d.totalMB);
       el('cfg').textContent = d.config && d.config.present
-        ? 'Present (' + fmtSize(d.config.size) + ') — overrides settings at boot' : 'None';
+        ? 'Present (' + fmtSize(d.config.size) + ') — applied at the next boot, then renamed config_old.json'
+        : d.config && d.config.used ? 'Applied (kept as config_old.json)' : 'None';
     } else {
       card.textContent = d.state === 'unformatted' ? 'Not FAT32 — format it'
                        : d.state === 'no card' ? 'No card' : 'Not mounted (' + d.state + ')';

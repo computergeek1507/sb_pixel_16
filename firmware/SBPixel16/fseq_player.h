@@ -117,6 +117,7 @@ public:
     // sequence keeps playing. Call from loop(), not the web task.
     bool deleteFile(const String &path) {
         if (!_mounted) return false;
+        if (_oneShot && _oneShotPath == path) endOneShot();
         bool playing = _file && _curFile >= 0 && _files[_curFile] == path;
         String keep  = (!playing && _curFile >= 0) ? _files[_curFile] : String();
         if (playing) stop();
@@ -134,17 +135,43 @@ public:
     // Outside the show schedule: close the playing file but keep the list, so
     // the next tick() starts again at the first sequence.
     void rest() {
+        _oneShot = false;
         if (_file) _file.close();
         _curFile = -1; _started = false;
         g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
     }
 
-    // Called from loop() when in FSEQ mode. Advances/scatters frames on the
-    // sequence's own step-time cadence; between frames it does nothing.
-    void tick(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
-        if (!_mounted || _fileCount == 0) return;
+    // A trigger input: play [path] once from its first frame, over whatever
+    // is showing (the playlist, or E1.31 / DDP), then hand back. In FSEQ mode
+    // the interrupted sequence starts again from its top afterwards. Firing
+    // again while it plays starts it over. False if it can't be played.
+    bool playOnce(const String &path) {
+        if (!_mounted) return false;
+        int resume = _oneShot ? _resumeFile : _curFile;
+        if (!openPath(path)) {
+            _resumeFile = resume;
+            endOneShot();
+            return false;
+        }
+        _oneShot     = true;
+        _oneShotPath = path;
+        _resumeFile  = resume;
+        return true;
+    }
 
-        if (!_file) { if (!openNextPlayable()) return; }   // open first file
+    // True while a triggered sequence is playing; loop() then ticks the player
+    // whatever the input protocol is.
+    bool oneShot() const { return _oneShot; }
+
+    // Called from loop() in FSEQ mode, or while oneShot(). Advances/scatters
+    // frames on the sequence's own step-time cadence; between frames it does
+    // nothing.
+    void tick(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
+        if (!_mounted) return;
+
+        if (!_file) {                                       // open first file
+            if (_fileCount == 0 || !openNextPlayable()) return;
+        }
 
         uint32_t now = millis();
         if (_started && (now - _lastFrameMs) < _stepMs) return;
@@ -153,7 +180,10 @@ public:
 
         applyFrame(rawBuf, cfg, dmxBuf);
 
-        if (++_curFrame >= _frameCount) openNextPlayable();  // wraps at end of list
+        if (++_curFrame >= _frameCount) {
+            if (_oneShot) endOneShot();         // back to whatever was showing
+            else          openNextPlayable();   // wraps at end of list
+        }
     }
 
 private:
@@ -178,10 +208,25 @@ private:
     uint8_t *_frameBuf = nullptr;
     size_t   _frameCap = 0;
 
+    bool     _oneShot    = false;   // a triggered sequence is playing
+    String   _oneShotPath;
+    int      _resumeFile = -1;      // playlist entry it interrupted (-1 none)
+
+    // The triggered sequence ended (or couldn't open): close it, so the next
+    // tick() in FSEQ mode reopens the sequence it interrupted, from the top.
+    void endOneShot() {
+        _oneShot = false;
+        if (_file) _file.close();
+        _curFile = _resumeFile >= 0 ? _resumeFile - 1 : -1;
+        _started = false;
+        g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────────
 
     // Close the playing file and forget the playlist.
     void stop() {
+        _oneShot = false;
         if (_file) _file.close();
         _fileCount = 0; _curFile = -1; _started = false;
         g_fseqCount = 0; g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
@@ -261,14 +306,16 @@ private:
         return false;
     }
 
-    bool openFile(int idx) {
+    bool openFile(int idx) { return openPath(_files[idx]); }
+
+    bool openPath(const String &path) {
         if (_file) _file.close();
-        _file = SDCard.open(_files[idx], FILE_READ);
-        if (!_file) { Serial.printf("FSEQ: open failed: %s\n", _files[idx].c_str()); return false; }
+        _file = SDCard.open(path, FILE_READ);
+        if (!_file) { Serial.printf("FSEQ: open failed: %s\n", path.c_str()); return false; }
 
         FseqInfo info;
         if (!describe(_file, info)) {
-            Serial.printf("FSEQ: %s skipped: %s\n", _files[idx].c_str(), info.problem);
+            Serial.printf("FSEQ: %s skipped: %s\n", path.c_str(), info.problem);
             _file.close(); return false;
         }
         _dataStart  = info.dataStart;
@@ -281,7 +328,7 @@ private:
 
         _curFrame    = 0;
         _started     = false;
-        strncpy(g_fseqName, _files[idx].c_str(), sizeof(g_fseqName) - 1);
+        strncpy(g_fseqName, path.c_str(), sizeof(g_fseqName) - 1);
         g_fseqName[sizeof(g_fseqName) - 1] = 0;
         g_fseqFrames = _frameCount;
         g_fseqFrame  = 0;

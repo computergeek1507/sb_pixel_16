@@ -38,6 +38,7 @@
 #include "page_sd.h"
 #include "page_test.h"
 #include "sb_discovery.h"
+#include "gpio_triggers.h"
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -149,6 +150,16 @@ void configToJSON(String &out) {
     clk["ntp"]         = cfg.ntpServer;
     clk["rtc"]         = cfg.rtcType;
 
+    JsonObject trg     = doc["triggers"].to<JsonObject>();
+    trg["fppHost"]     = cfg.fppHost;
+    JsonArray ins      = trg["inputs"].to<JsonArray>();
+    for (int i = 0; i < TRIG_COUNT; i++) {
+        JsonObject t   = ins.add<JsonObject>();
+        t["action"]    = cfg.triggers[i].action;
+        t["fseq"]      = cfg.triggers[i].fseq;
+        t["slot"]      = cfg.triggers[i].slot;
+    }
+
     serializeJson(doc, out);
 }
 
@@ -203,6 +214,21 @@ bool jsonToConfig(const String &json) {
         if (clk["ntp"].is<const char*>()) cfg.ntpServer = clk["ntp"].as<String>();
         if (clk["rtc"].is<const char*>()) cfg.rtcType   = clk["rtc"].as<String>();
     }
+    JsonObject trg = doc["triggers"];
+    if (!trg.isNull()) {
+        if (trg["fppHost"].is<const char*>()) {
+            cfg.fppHost = trg["fppHost"].as<String>();
+            cfg.fppHost.trim();
+        }
+        int n = 0;
+        for (JsonObject t : trg["inputs"].as<JsonArray>()) {
+            if (n >= TRIG_COUNT) break;
+            if (t["action"].is<int>())         cfg.triggers[n].action = (uint8_t)min(t["action"].as<int>(), 255);
+            if (t["fseq"].is<const char*>())   cfg.triggers[n].fseq   = t["fseq"].as<String>();
+            if (t["slot"].is<int>())           cfg.triggers[n].slot   = (uint8_t)constrain(t["slot"].as<int>(), 0, 255);
+            n++;
+        }
+    }
 
     return true;
 }
@@ -233,9 +259,18 @@ void saveConfig() {
     else    Serial.println("saveConfig: open failed");
 }
 
+// True when LittleFS had no usable settings at boot, or only the factory
+// defaults (new board, or a filesystem image flashed by an older firmware,
+// which then wrote the defaults): loadConfigFromSD() then falls back to the
+// card's config_old.json.
+static bool s_cfgMissing = false;
+
 void loadConfig() {
     defaultConfig();
+    String defaults;
+    configToJSON(defaults);
     if (!LittleFS.exists(CONFIG_FILE)) {
+        s_cfgMissing = true;
         Serial.println("No config — writing defaults");
         saveConfig();
         return;
@@ -247,17 +282,25 @@ void loadConfig() {
     String err;
     if (!jsonToConfig(json)) {
         Serial.println("Config parse failed — using defaults");
+        s_cfgMissing = true;
         defaultConfig();
     } else if (!validateConfig(cfg, err)) {
         // Out-of-range values (e.g. pixelCount > MAX_PIXELS) would overrun the
         // per-port buffers, so never run with them.
         Serial.printf("Config invalid (%s) — using defaults\n", err.c_str());
+        s_cfgMissing = true;
         defaultConfig();
+    } else {
+        String now;
+        configToJSON(now);
+        if (now == defaults) s_cfgMissing = true;   // never set up
     }
 }
 
 // If the SD card has a /config.json, merge it over the current config (only
-// fields present in the file are changed) and persist the result to LittleFS.
+// fields present in the file are changed), persist the result to LittleFS and
+// rename the file to /config_old.json, so it is applied once: settings changed
+// later on the web pages stay until SB Show Builder writes a new config.json.
 // Call after fseq.begin() — SD must already be mounted, and PARLIO must already
 // be sized from the LittleFS config (setupParlio() runs before fseq.begin()).
 // pixelCount/nullPixels/grouping determine PARLIO's DMA buffer size, which is
@@ -265,11 +308,20 @@ void loadConfig() {
 // any of those, reboot so the next boot sizes PARLIO correctly from the start.
 void loadConfigFromSD() {
     if (!g_sdMounted) return;
+    // A new config.json is applied once. With none, and no saved settings at
+    // all, the last one applied (config_old.json) stands in for them.
+    const char *path = SD_CONFIG_FILE;
+    bool restoring = false;
     if (!SDCard.exists(SD_CONFIG_FILE)) {
-        Serial.println("SD: no config.json found");
-        return;
+        if (!s_cfgMissing || !SDCard.exists(SD_CONFIG_USED)) {
+            Serial.println("SD: no config.json found");
+            return;
+        }
+        path = SD_CONFIG_USED;
+        restoring = true;
+        Serial.println("SD: no saved settings — restoring them from config_old.json");
     }
-    File f = SDCard.open(SD_CONFIG_FILE, FILE_READ);
+    File f = SDCard.open(path, FILE_READ);
     if (!f) { Serial.println("SD: config.json open failed"); return; }
     String json = f.readString();
     f.close();
@@ -305,6 +357,17 @@ void loadConfigFromSD() {
 
     saveConfig();   // mirror the merged config to LittleFS either way
     Serial.println("SD: config.json loaded");
+
+    // Used: keep it as config_old.json (replacing an older one) so the next
+    // boot doesn't apply it again over changes made on the web pages.
+    if (restoring) {
+        // restored from it: leave it where it is
+    } else if (SDCard.exists(SD_CONFIG_USED) && !SDCard.remove(SD_CONFIG_USED)) {
+        Serial.println("SD: old config_old.json won't delete — config.json will apply again next boot");
+    } else if (SDCard.rename(SD_CONFIG_FILE, SD_CONFIG_USED))
+        Serial.println("SD: config.json renamed to config_old.json");
+    else
+        Serial.println("SD: config.json rename FAILED — it will apply again next boot");
 
     if (resizesBuffer) {
         Serial.println("SD: config changes pixel/null/grouping — rebooting to resize PARLIO");
@@ -875,6 +938,7 @@ void setupWebServer() {
     web.on("/api/sd/files",       HTTP_GET,  api_sd_files);
     web.on("/api/sd/delete",      HTTP_POST, api_sd_delete);
     web.on("/api/test",           HTTP_POST, api_test);
+    web.on("/api/trigger",        HTTP_POST, api_trigger);
 
     web.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
@@ -902,6 +966,7 @@ void setup() {
     setupOLED();
     setupADC();
     setupButtons();
+    setupTriggers();
     setupParlio();         // PARLIO must init first and unobstructed
     setupDmx();
     // Mount the microSD at boot, right after PARLIO. Early mount (in setup, not
@@ -926,6 +991,20 @@ static uint8_t currentShowState() {
     struct tm t;
     localtime_r(&now, &t);
     return scheduleActive(t, cfg.schedStart, cfg.schedEnd, cfg.schedDays) ? SHOW_ON : SHOW_OFF;
+}
+
+// A trigger input wants [path] played once, over whatever is showing.
+static bool playTriggeredFseq(const String &path) {
+    fseq.begin();
+    return fseq.playOnce(path);
+}
+
+// While a triggered sequence plays, E1.31 / DDP packets are read and dropped
+// so they neither draw over it nor pile up in the socket.
+static void dropInput() {
+    if (!s_ethConnected) return;
+    for (int i = 0; i < 64 && e131Udp.parsePacket() > 0; i++) {}
+    for (int i = 0; i < 64 && ddpUdp.parsePacket() > 0; i++) {}
 }
 
 static uint32_t s_refreshTimer = 0;
@@ -966,6 +1045,7 @@ void loop() {
         if (s_ethConnected) showClock.startNtp(cfg.ntpServer, cfg.tz);
     }
     checkButtons();
+    checkTriggers();
     netMenu.tick();
     g_menuActive = netMenu.active();
 
@@ -980,8 +1060,20 @@ void loop() {
     }
     readADC();
 
+    // A triggered sequence just ended: go dark until the show (or the next
+    // packet) draws again, so its last frame isn't left lit.
+    static bool s_wasOneShot = false;
+    if (s_wasOneShot && !fseq.oneShot()) {
+        memset(rawBuf, 0, sizeof(rawBuf));
+        memset(dmxBuf, 0, sizeof(dmxBuf));
+    }
+    s_wasOneShot = fseq.oneShot();
+
     if (g_testMode == 0) {
-        if (cfg.protocol == PROTO_FSEQ) {
+        if (fseq.oneShot()) {
+            fseq.tick(rawBuf, cfg, dmxBuf);   // a trigger input's sequence, over everything
+            dropInput();
+        } else if (cfg.protocol == PROTO_FSEQ) {
             fseq.begin();      // lazy mount on first FSEQ use (no-op after first)
             // The schedule: outside its window the show rests, dark, and the
             // next window starts again at the first sequence.
@@ -1006,7 +1098,7 @@ void loop() {
 
         if (g_testMode > 0) {
             applyTestPattern();
-        } else if (g_lastPacket && (now - g_lastPacket) > DATA_TIMEOUT) {
+        } else if (g_lastPacket && (now - g_lastPacket) > DATA_TIMEOUT && !fseq.oneShot()) {
             memset(rawBuf, 0, sizeof(rawBuf));
             g_lastPacket = 0;
         }

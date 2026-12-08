@@ -24,6 +24,8 @@
   button { margin-top: 1.5em; padding: 0.6em 2em; background: #e94560;
            color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: 1em; }
   button:hover { background: #c73652; }
+  button.secondary { background: transparent; border: 1px solid #e94560; color: #e94560; margin-left: 1em; }
+  button.secondary:hover { background: #0f3460; }
   #msg  { margin-top: 1em; font-weight: bold; min-height: 1.4em; }
   .ok   { color: #4caf50; }
   .err  { color: #e94560; }
@@ -48,6 +50,7 @@
   <a href="ports.html">Ports</a>
   <a href="network.html">Network</a>
   <a href="schedule.html">Schedule</a>
+  <a href="inputs.html">Inputs</a>
   <a href="test.html">Test</a>
   <a href="sd.html">SD Card</a>
   <a href="ota.html">OTA</a>
@@ -67,8 +70,13 @@
   <tbody id="rows"></tbody>
 </table>
 <button onclick="save()">Save</button>
+<button class="secondary" onclick="clonePort1()"
+        title="Copy port 1 to ports 2-16, each starting right after the one before">
+  Clone port 1 to all</button>
 <p style="font-size:0.8em;color:#888;margin-top:0.5em;">
   Pixel count / null pixels / grouping changes take effect after reboot.
+  Clone copies port 1's settings to every port, and starts each one where the
+  one before it ends (start + pixels &times; 3). Click Save to keep it.
 </p>
 <div id="msg"></div>
 
@@ -126,6 +134,34 @@ fetch('/api/config').then(r => r.json()).then(d => {
     tbody.appendChild(tr);
   });
 }).catch(() => { document.getElementById('msg').textContent = 'Failed to load config'; });
+
+// Port 1's settings on ports 2-16; each port starts right after the one
+// before it (pixels x 3 channels further on).
+function clonePort1() {
+  if (!cfg) return;
+  const v = id => document.getElementById(id).value;
+  const pixels = parseInt(v('pc0'), 10);
+  const start  = parseInt(v('sc0'), 10);
+  if (!(pixels >= 1) || !(start >= 1)) {
+    const el = document.getElementById('msg');
+    el.textContent = "Set port 1's pixels and start channel first.";
+    el.className = 'err';
+    return;
+  }
+  for (let i = 1; i < cfg.ports.length; i++) {
+    document.getElementById(`pc${i}`).value = pixels;
+    document.getElementById(`sc${i}`).value = start + i * pixels * 3;
+    document.getElementById(`co${i}`).value = v('co0');
+    document.getElementById(`br${i}`).value = v('br0');
+    document.getElementById(`np${i}`).value = v('np0');
+    document.getElementById(`gr${i}`).value = v('gr0');
+  }
+  const el = document.getElementById('msg');
+  el.textContent = `Cloned port 1 to ports 2-${cfg.ports.length}: ` +
+    `start channels ${start}, ${start + pixels * 3}, ${start + 2 * pixels * 3}… ` +
+    'Click Save to keep it.';
+  el.className = 'ok';
+}
 
 function save() {
   if (!cfg) return;

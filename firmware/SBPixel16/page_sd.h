@@ -49,7 +49,8 @@ void api_sd_files(AsyncWebServerRequest *req) {
         out->printf(",\"config\":{\"present\":true,\"size\":%lu}", (unsigned long)cfgFile.size());
         cfgFile.close();
     } else {
-        out->print(",\"config\":{\"present\":false}");
+        out->printf(",\"config\":{\"present\":false,\"used\":%s}",
+                    SDCard.exists(SD_CONFIG_USED) ? "true" : "false");
     }
 
     const char *dirPath = FSEQ_DIR;

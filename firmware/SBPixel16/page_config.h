@@ -28,6 +28,16 @@ static bool validateConfig(const AppConfig &c, String &err) {
             err = "rtc must be DS3231, PCF8523, DS1307 or none"; return false;
         }
     }
+    if (c.fppHost.length() > 63) { err = "FPP address must be under 64 characters"; return false; }
+    for (int i = 0; i < TRIG_COUNT; i++) {
+        const auto &t = c.triggers[i];
+        String which = "input " + String(i + 1) + " ";
+        if (t.action > TRIG_PRESET) { err = which + "action invalid (0=none, 1=fseq, 2=FPP preset)"; return false; }
+        if (t.fseq.length() > 63)   { err = which + "sequence path must be under 64 characters"; return false; }
+        if (t.slot < 1)             { err = which + "preset slot must be 1-255"; return false; }
+        if (t.action == TRIG_FSEQ && t.fseq.isEmpty()) { err = which + "needs a sequence"; return false; }
+        if (t.action == TRIG_PRESET && c.fppHost.isEmpty()) { err = which + "needs the FPP address"; return false; }
+    }
     if (c.dmxEnabled) {
         if (c.dmxStartCh < 1)                         { err = "dmxStartCh must be >= 1";   return false; }
         if (c.dmxChannels < 1 || c.dmxChannels > 512) { err = "dmxChannels must be 1-512"; return false; }

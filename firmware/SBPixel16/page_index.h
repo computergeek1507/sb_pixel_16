@@ -2,7 +2,7 @@
 
 // GET /api/status  — live runtime stats
 void get_status(AsyncWebServerRequest *request) {
-    char buf[900];
+    char buf[1100];
     // Clock: local time "YYYY-MM-DD HH:MM:SS", or "" when unknown.
     char local[24] = "";
     if (showClock.valid()) {
@@ -10,6 +10,14 @@ void get_status(AsyncWebServerRequest *request) {
         struct tm t;
         localtime_r(&now, &t);
         strftime(local, sizeof(local), "%Y-%m-%d %H:%M:%S", &t);
+    }
+    // Last trigger event, made safe for a JSON string.
+    char trigStatusJson[sizeof(g_trigStatus)];
+    {
+        size_t o = 0;
+        for (const char *p = g_trigStatus; *p && o < sizeof(trigStatusJson) - 1; p++)
+            trigStatusJson[o++] = (*p == '"' || *p == '\\' || (uint8_t)*p < 0x20) ? '\'' : *p;
+        trigStatusJson[o] = 0;
     }
     const char *proto = cfg.protocol == PROTO_DDP  ? "ddp"
                       : cfg.protocol == PROTO_FSEQ ? "fseq"
@@ -27,7 +35,8 @@ void get_status(AsyncWebServerRequest *request) {
         ",\"sdError\":\"%s\",\"sdFormat\":\"%s\""
         ",\"name\":\"%s\",\"mac\":\"%s\""
         ",\"time\":%lld,\"localTime\":\"%s\",\"timeSource\":\"%s\",\"rtc\":%s"
-        ",\"schedule\":%s,\"show\":\"%s\"}",
+        ",\"schedule\":%s,\"show\":\"%s\""
+        ",\"trigger\":\"%s\",\"inputs\":[%s,%s]}",
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
         (unsigned long)g_ddpPackets,
@@ -56,6 +65,9 @@ void get_status(AsyncWebServerRequest *request) {
         g_hostname, g_macStr,
         showClock.valid() ? (long long)time(nullptr) : 0LL, local,
         showClock.sourceName(), showClock.rtcFound() ? "true" : "false",
-        cfg.schedEnabled ? "true" : "false", showStateName(g_showState));
+        cfg.schedEnabled ? "true" : "false", showStateName(g_showState),
+        trigStatusJson,
+        digitalRead(TRIG1_PIN) == LOW ? "true" : "false",
+        digitalRead(TRIG2_PIN) == LOW ? "true" : "false");
     request->send(200, "application/json", buf);
 }
