@@ -83,6 +83,9 @@ public:
     }
 
     bool      mounted()   const { return _card != nullptr; }
+    // Ask the card for its status (CMD13). False if it stopped answering —
+    // e.g. a brown-out or ESD glitch reset it and it needs a fresh init.
+    bool      alive()     const { return _card && sdmmc_get_status(_card) == ESP_OK; }
     SdState   state()     const { return _state; }
     esp_err_t lastError() const { return _lastErr; }
     bool      oneBit()    const { return _oneBit; }

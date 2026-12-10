@@ -16,6 +16,8 @@
 #define FSEQ_MAX_FILES   64
 #define FSEQ_MAX_RANGES  32
 #define FSEQ_MAX_FRAME   262144u   // cap on per-frame bytes we will buffer
+#define SD_RETRY_MIN_MS  5000u     // remount retry backoff while the card is gone
+#define SD_RETRY_MAX_MS  60000u
 
 struct FseqRange { uint32_t start; uint32_t len; };
 
@@ -146,9 +148,14 @@ public:
     // the interrupted sequence starts again from its top afterwards. Firing
     // again while it plays starts it over. False if it can't be played.
     bool playOnce(const String &path) {
+        if (!_mounted) { _retryAtMs = 0; retryMount(); }    // try now, not on the timer
         if (!_mounted) return false;
         int resume = _oneShot ? _resumeFile : _curFile;
-        if (!openPath(path)) {
+        if (!openPath(path) && checkCard() && _mounted) {
+            resume = _curFile;                          // the remount reset the list
+            openPath(path);
+        }
+        if (!_file) {
             _resumeFile = resume;
             endOneShot();
             return false;
@@ -167,10 +174,11 @@ public:
     // frames on the sequence's own step-time cadence; between frames it does
     // nothing.
     void tick(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
-        if (!_mounted) return;
+        if (!_mounted) { retryMount(); return; }
 
         if (!_file) {                                       // open first file
-            if (_fileCount == 0 || !openNextPlayable()) return;
+            if (_fileCount == 0) return;
+            if (!openNextPlayable()) { checkCard(); return; }
         }
 
         uint32_t now = millis();
@@ -178,7 +186,13 @@ public:
         _started      = true;
         _lastFrameMs  = now;
 
-        applyFrame(rawBuf, cfg, dmxBuf);
+        if (applyFrame(rawBuf, cfg, dmxBuf)) {
+            _readFails = 0;
+        } else {
+            // Short read: the card may have dropped off the bus. Remount it if
+            // it no longer answers (or reads keep failing); else skip the frame.
+            if (checkCard(true)) return;
+        }
 
         if (++_curFrame >= _frameCount) {
             if (_oneShot) endOneShot();         // back to whatever was showing
@@ -211,6 +225,58 @@ private:
     bool     _oneShot    = false;   // a triggered sequence is playing
     String   _oneShotPath;
     int      _resumeFile = -1;      // playlist entry it interrupted (-1 none)
+
+    uint32_t _retryAtMs   = 0;      // next remount attempt while unmounted
+    uint32_t _retryGapMs  = SD_RETRY_MIN_MS;
+    uint32_t _lastCheckMs = 0;      // last card health check after an I/O error
+    uint32_t _remounts    = 0;      // recoveries since boot (for the log)
+    uint8_t  _readFails   = 0;      // health checks in a row that saw a failed read
+
+    // An open or read on the card failed. If the card has stopped answering,
+    // unmount it and mount it again (power-cycling it through its FET), then
+    // rescan; playback restarts at the top of the list. Returns true when it
+    // remounted or the card is now gone, false if the card is fine (the error
+    // was the file's). Checks at most once a second. Frame reads that keep
+    // failing for ~5 s remount even if the card still answers status.
+    bool checkCard(bool readFailed = false) {
+        uint32_t now = millis();
+        if (_lastCheckMs && now - _lastCheckMs < 1000) return false;
+        _lastCheckMs = now;
+        if (SDCard.alive() && !(readFailed && ++_readFails >= 5)) return false;
+        _readFails = 0;
+
+        Serial.println("SD: card stopped responding — remounting");
+        if (_file) _file.close();
+        _oneShot = false;
+        _fileCount = 0; _curFile = -1; _started = false;
+        g_fseqCount = 0; g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+        _mounted = false; g_sdMounted = false;   // web pages stop touching it first
+        SDCard.unmount();
+        _retryAtMs  = 0;
+        _retryGapMs = SD_RETRY_MIN_MS;
+        retryMount();
+        return true;
+    }
+
+    // While the card is unmounted, try to mount it again, backing off from
+    // SD_RETRY_MIN_MS to SD_RETRY_MAX_MS. A failed attempt blocks for about a
+    // second (output pauses), hence the backoff.
+    void retryMount() {
+        if (!_begun) return;
+        uint32_t now = millis();
+        if (_retryAtMs && (int32_t)(now - _retryAtMs) < 0) return;
+        SDCard.unmount();
+        SDCard.mount();
+        if (afterMount()) {
+            _remounts++;
+            Serial.printf("SD: remounted (%lu since boot)\n", (unsigned long)_remounts);
+            _retryAtMs  = 0;
+            _retryGapMs = SD_RETRY_MIN_MS;
+        } else {
+            _retryAtMs  = millis() + _retryGapMs;
+            _retryGapMs = _retryGapMs * 2 > SD_RETRY_MAX_MS ? SD_RETRY_MAX_MS : _retryGapMs * 2;
+        }
+    }
 
     // The triggered sequence ended (or couldn't open): close it, so the next
     // tick() in FSEQ mode reopens the sequence it interrupted, from the top.
@@ -347,10 +413,13 @@ private:
         return _frameBuf != nullptr;
     }
 
-    void applyFrame(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
+    bool applyFrame(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
         uint32_t pos = _dataStart + (uint64_t)_curFrame * _frameSize;
-        _file.seek(pos);
-        if (_file.read(_frameBuf, _frameSize) != (int)_frameSize) return;
+        if (!_file.seek(pos) || _file.read(_frameBuf, _frameSize) != (int)_frameSize) {
+            Serial.printf("FSEQ: read failed at frame %lu of %s\n",
+                          (unsigned long)_curFrame, g_fseqName);
+            return false;
+        }
 
         // Unmapped channels go dark each frame.
         for (int p = 0; p < NUM_PORTS; p++) memset(rawBuf[p], 0, MAX_PIXELS * 3);
@@ -366,6 +435,7 @@ private:
             if (cfg.dmxEnabled) scatterDmx(dmxBuf, cfg, absStart, len, data);
         }
         g_fseqFrame = _curFrame;
+        return true;
     }
 
     // Copy the overlap of [absStart, absStart+len) into each port's rawBuf.
