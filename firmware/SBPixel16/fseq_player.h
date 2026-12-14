@@ -127,10 +127,26 @@ public:
         bool ok = SDCard.remove(path);
         Serial.printf("SD: delete %s %s\n", path.c_str(), ok ? "done" : "FAILED");
 
-        scanPlaylist();
-        _curFile = -1;                       // re-find the current file's new index
-        for (int i = 0; i < _fileCount; i++)
-            if (_files[i] == keep) { _curFile = i; break; }
+        rescanKeeping(keep);
+        return ok;
+    }
+
+    // An upload finished: replace [path] with the file at [part] and rescan, so
+    // a new sequence joins the playlist straight away. Like deleteFile(), a
+    // file being played is closed first (playback restarts at the top of the
+    // list). Call from loop(), not the web task.
+    bool installFile(const String &part, const String &path) {
+        if (!_mounted) return false;
+        if (_oneShot && _oneShotPath == path) endOneShot();
+        bool playing = _file && _curFile >= 0 && _files[_curFile] == path;
+        String keep  = (!playing && _curFile >= 0) ? _files[_curFile] : String();
+        if (playing) stop();
+
+        bool ok = (!SDCard.exists(path) || SDCard.remove(path)) && SDCard.rename(part, path);
+        if (!ok) SDCard.remove(part);
+        Serial.printf("SD: install %s %s\n", path.c_str(), ok ? "done" : "FAILED");
+
+        rescanKeeping(keep);
         return ok;
     }
 
@@ -151,7 +167,8 @@ public:
         if (!_mounted) { _retryAtMs = 0; retryMount(); }    // try now, not on the timer
         if (!_mounted) return false;
         int resume = _oneShot ? _resumeFile : _curFile;
-        if (!openPath(path) && checkCard() && _mounted) {
+        _openIoErr = false;
+        if (!openPath(path) && checkCard(_openIoErr) && _mounted) {
             resume = _curFile;                          // the remount reset the list
             openPath(path);
         }
@@ -178,7 +195,7 @@ public:
 
         if (!_file) {                                       // open first file
             if (_fileCount == 0) return;
-            if (!openNextPlayable()) { checkCard(); return; }
+            if (!openNextPlayable()) { checkCard(_openIoErr); return; }
         }
 
         uint32_t now = millis();
@@ -230,14 +247,16 @@ private:
     uint32_t _retryGapMs  = SD_RETRY_MIN_MS;
     uint32_t _lastCheckMs = 0;      // last card health check after an I/O error
     uint32_t _remounts    = 0;      // recoveries since boot (for the log)
-    uint8_t  _readFails   = 0;      // health checks in a row that saw a failed read
+    uint8_t  _readFails   = 0;      // health checks in a row that saw a failed read/open
+    bool     _openIoErr   = false;  // an open failed at the card, not on the file's format
 
     // An open or read on the card failed. If the card has stopped answering,
     // unmount it and mount it again (power-cycling it through its FET), then
     // rescan; playback restarts at the top of the list. Returns true when it
     // remounted or the card is now gone, false if the card is fine (the error
-    // was the file's). Checks at most once a second. Frame reads that keep
-    // failing for ~5 s remount even if the card still answers status.
+    // was the file's). Checks at most once a second. Reads or opens that keep
+    // failing for ~5 s remount even if the card still answers status (seen in
+    // the field: the card answered CMD13 but its directory read back empty).
     bool checkCard(bool readFailed = false) {
         uint32_t now = millis();
         if (_lastCheckMs && now - _lastCheckMs < 1000) return false;
@@ -289,6 +308,15 @@ private:
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
+
+    // Rescan the playlist, then find the sequence that was playing ([keep])
+    // at its new index so playback carries on with it.
+    void rescanKeeping(const String &keep) {
+        scanPlaylist();
+        _curFile = -1;
+        for (int i = 0; i < _fileCount; i++)
+            if (_files[i] == keep) { _curFile = i; break; }
+    }
 
     // Close the playing file and forget the playlist.
     void stop() {
@@ -365,6 +393,7 @@ private:
     // returns false only if no file in the whole list is playable.
     bool openNextPlayable() {
         if (_file) _file.close();
+        _openIoErr = false;
         for (int tries = 0; tries < _fileCount; tries++) {
             _curFile = (_curFile + 1) % _fileCount;
             if (openFile(_curFile)) return true;
@@ -377,6 +406,7 @@ private:
     bool openPath(const String &path) {
         if (_file) _file.close();
         _file = SDCard.open(path, FILE_READ);
+        if (!_file) _openIoErr = true;  // listed when scanned, so it should open
         if (!_file) { Serial.printf("FSEQ: open failed: %s\n", path.c_str()); return false; }
 
         FseqInfo info;

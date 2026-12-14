@@ -2,7 +2,7 @@
 
 // GET /api/status  — live runtime stats
 void get_status(AsyncWebServerRequest *request) {
-    char buf[1100];
+    char buf[1200];
     // Clock: local time "YYYY-MM-DD HH:MM:SS", or "" when unknown.
     char local[24] = "";
     if (showClock.valid()) {
@@ -29,7 +29,7 @@ void get_status(AsyncWebServerRequest *request) {
         ",\"testMode\":%u,\"testPort\":%u,\"testColor\":\"%06lX\""
         ",\"sdMounted\":%s,\"sdSizeMB\":%lu,\"fseqCount\":%u"
         ",\"fseqName\":\"%s\",\"fseqFrame\":%lu,\"fseqFrames\":%lu"
-        ",\"version\":\"%s\",\"build\":%u,\"buildDate\":\"%s\""
+        ",\"version\":\"%s\",\"build\":%u,\"buildDate\":\"%s\",\"uptime\":%llu"
         ",\"parlioOk\":%s,\"menuActive\":%s,\"b1HeldMs\":%lu"
         ",\"otaMode\":%u,\"otaFlashMs\":%lu,\"freePsram\":%lu,\"psramSize\":%lu"
         ",\"sdError\":\"%s\",\"sdFormat\":\"%s\""
@@ -51,6 +51,7 @@ void get_status(AsyncWebServerRequest *request) {
         (unsigned long)g_fseqFrame,
         (unsigned long)g_fseqFrames,
         FW_VERSION, (unsigned)FW_BUILD, FW_BUILD_DATE,
+        (unsigned long long)(esp_timer_get_time() / 1000000),   // seconds since boot
         g_parlioOk ? "true" : "false",
         g_menuActive ? "true" : "false",
         (unsigned long)g_b1HeldMs,

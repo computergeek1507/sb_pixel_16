@@ -936,6 +936,7 @@ void setupWebServer() {
     web.on("/api/files",          HTTP_POST, api_files_complete, api_files_upload);
     web.on("/api/sd/format",      HTTP_POST, api_sd_format);
     web.on("/api/sd/files",       HTTP_GET,  api_sd_files);
+    web.on("/api/sd/download",    HTTP_GET,  api_sd_download);
     web.on("/api/sd/delete",      HTTP_POST, api_sd_delete);
     web.on("/api/test",           HTTP_POST, api_test);
     web.on("/api/trigger",        HTTP_POST, api_trigger);
@@ -1020,6 +1021,11 @@ void loop() {
     if (g_sdDeletePending) {
         fseq.deleteFile(String(g_sdDeletePath));
         g_sdDeletePending = false;
+    }
+    // An upload finished (POST /api/files): swap it in, same reasons.
+    if (g_sdInstallPending) {
+        g_sdInstallOk      = fseq.installFile(g_sdInstallPath + ".part", g_sdInstallPath);
+        g_sdInstallPending = false;
     }
 
     // While an OTA upload is running, hand the CPU + flash bus to the async

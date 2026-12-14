@@ -40,11 +40,16 @@
   <div class="stat" id="npRow" style="display:none">
     <span>Now playing</span> <span id="np" style="color:#e94560;font-weight:bold;">—</span></div>
   <div class="stat"><span>Test mode</span>       <span id="test" class="badge">OFF</span></div>
+  <div class="stat"><span>Uptime</span>          <span class="val" id="uptime">—</span></div>
   <div class="stat"><span>Firmware</span>        <span id="fw" class="badge">—</span></div>
 </div>
 <script>
 const TEST_NAMES = ['OFF','RED','GREEN','BLUE','RAINBOW','PORTS','WHITE','PORT'];
 function fmtV(mv) { return (mv/1000).toFixed(2) + ' V'; }
+function fmtUp(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60;
+  return d ? d + 'd ' + h + 'h ' + m + 'm' : h ? h + 'h ' + m + 'm' : m + 'm ' + (s % 60) + 's';
+}
 function poll() {
   fetch('/api/status').then(r => r.json()).then(d => {
     document.getElementById('fps').textContent   = d.fps;
@@ -77,6 +82,7 @@ function poll() {
     } else {
       npRow.style.display = 'none';
     }
+    if (d.uptime !== undefined) document.getElementById('uptime').textContent = fmtUp(d.uptime);
     const t = document.getElementById('test');
     t.textContent = TEST_NAMES[d.testMode] || 'OFF';
     t.style.background = d.testMode ? '#7a1e2e' : '#0f3460';

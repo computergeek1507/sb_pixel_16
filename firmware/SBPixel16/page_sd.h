@@ -118,6 +118,24 @@ static bool sdDeletablePath(const String &p) {
     return name.indexOf('/') < 0 && filesSafeName(name);
 }
 
+// GET /api/sd/download?path=/sequences/show.fseq
+//
+// Sends one file from the card as an attachment: anything directly in the
+// sequence folder or the card root (the files /api/sd/files lists). Streamed
+// from the card by the web task while the show keeps playing.
+void api_sd_download(AsyncWebServerRequest *req) {
+    String path = req->hasParam("path") ? req->getParam("path")->value() : String();
+    if (!g_sdMounted)                     { filesSendError(req, 503, "no SD card"); return; }
+    if (g_sdFormatState == SDFMT_RUNNING) { filesSendError(req, 409, "format running"); return; }
+    if (!sdDeletablePath(path))           { filesSendError(req, 400, "bad path"); return; }
+    File f = SDCard.open(path, FILE_READ);
+    if (!f)              { filesSendError(req, 404, "no such file"); return; }
+    bool dir = f.isDirectory();
+    f.close();
+    if (dir)             { filesSendError(req, 400, "is a folder"); return; }
+    req->send(req->beginResponse(SDCard, path, "application/octet-stream", true));
+}
+
 void api_sd_delete(AsyncWebServerRequest *req) {
     String path = req->hasParam("path") ? req->getParam("path")->value() : String();
     if (!g_sdMounted)                     { filesSendError(req, 503, "no SD card"); return; }

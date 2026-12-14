@@ -110,15 +110,16 @@ serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe00
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| GET | `/api/status` | Runtime stats (FPS, packet counts, voltages, SD/FSEQ status) |
+| GET | `/api/status` | Runtime stats (FPS, packet counts, voltages, SD/FSEQ status, `uptime` in seconds since boot) |
 | GET | `/api/config` | Current configuration as JSON |
 | POST | `/api/config` | Update configuration |
 | POST | `/api/reboot` | Reboot the controller |
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |
-| POST | `/api/files?path=…` | Write one file to the SD card (multipart): `/config.json` (applied once at the next boot, then renamed `config_old.json`) or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete; pixel output pauses meanwhile. Reboot afterwards. Pace large uploads (no TCP backpressure); [SB Show Builder](https://github.com/computergeek1507/sb_show_builder) sends 256 KB/s |
+| POST | `/api/files?path=…[&offset=N&total=T]` | Write one file to the SD card (multipart): `/config.json` (applied once at the next boot, then renamed `config_old.json`) or `/sequences/<name>.fseq`. Written to `<path>.part` and swapped in when complete (closed first if it's the sequence playing); the playlist is rescanned, no reboot needed. Pixel output pauses meanwhile. With `offset`/`total` the request is one piece of the file starting at byte `offset` (409 if that isn't where the `.part` ends); the piece reaching `total` installs it. Large files must be sent in pieces or paced (no TCP backpressure): the **Upload** button on the **SD Card** page sends 32 KB pieces one at a time, [SB Show Builder](https://github.com/computergeek1507/sb_show_builder) sends 256 KB/s |
 | POST | `/api/sd/format?confirm=yes` | Erase the SD card and format it FAT32 (MBR, 32 KB clusters). Runs in the background; poll `/api/status` → `sdFormat` (`running` → `ok`/`failed`). Also the **Format SD** button on the **SD Card** page |
 | GET | `/api/sd/files` | SD card contents: free space, `config.json`, and each file in `/sequences` with FSEQ details (frames, frame time, length, channels) and whether it plays. Shown on the **SD Card** page |
+| GET | `/api/sd/download?path=…` | Download one file in `/sequences/` or the card root, as an attachment. Also the **Download** links on the **SD Card** page |
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
 | POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
 | POST | `/api/trigger?input=1\|2` | Fire trigger input 1 (GPIO22) or 2 (GPIO23) as if it closed. The result shows as `trigger` in `/api/status`. Also the **Test** buttons on the **Inputs** page |

@@ -26,6 +26,10 @@
            border-radius: 4px; cursor: pointer; font-size: .9em; }
   button.plain { background: #0f3460; }
   button.del { padding: .25em .8em; font-size: .8em; }
+  a.dl { display: inline-block; padding: .25em .8em; font-size: .8em; background: #0f3460; color: #fff;
+         border-radius: 4px; text-decoration: none; margin-right: .4em; }
+  .up { display: flex; gap: .8em; align-items: center; flex-wrap: wrap; margin-top: .8em; }
+  progress { width: 220px; height: 1em; }
   button:disabled { background: #555; cursor: default; }
   .note { font-size: .85em; color: #aaa; }
 </style>
@@ -63,10 +67,17 @@
     </tr></thead>
     <tbody id="files"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
   </table>
+  <div class="up">
+    <input type="file" id="upFile" accept=".fseq,.json">
+    <button class="plain" id="upBtn" onclick="uploadFile()">Upload</button>
+    <progress id="upProg" max="100" value="0" style="display:none"></progress>
+    <span class="note" id="upNote"></span>
+  </div>
   <div class="note" id="fileNote" style="margin-top:.6em;color:#e94560"></div>
   <div class="note" style="margin-top:.8em">Sequences play in alphabetical order, then loop.
     Only uncompressed FSEQ v2 files play — in xLights export with compression <b>None</b>.
-    New files are picked up after a reboot.</div>
+    Upload <b>.fseq</b> sequences (to /sequences) or <b>config.json</b>; an upload with the same
+    name replaces the file. Pixel output pauses while a file uploads.</div>
 </div>
 
 <script>
@@ -122,7 +133,9 @@ function load() {
         '<td>' + (has ? Math.round(1000 / f.stepMs) : '') + '</td>' +
         '<td>' + (has ? f.channels.toLocaleString() + (f.ranges > 1 ? ' <span class="muted">(' + f.ranges + ' ranges)</span>' : '') : '') + '</td>' +
         '<td>' + status + '</td>' +
-        '<td><button class="del" data-path="' + esc(f.path) + '" title="Delete ' + esc(name) + '">Delete</button></td></tr>';
+        '<td><a class="dl" href="/api/sd/download?' + esc(new URLSearchParams({ path: f.path }).toString()) +
+          '" download="' + esc(name) + '" title="Download ' + esc(name) + '">Download</a>' +
+        '<button class="del" data-path="' + esc(f.path) + '" title="Delete ' + esc(name) + '">Delete</button></td></tr>';
     });
     el('files').innerHTML = rows.length ? rows.join('')
       : '<tr><td colspan="8" class="muted">' + (d.mounted ? 'No files' : 'No card') + '</td></tr>';
@@ -166,6 +179,49 @@ el('files').addEventListener('click', e => {
     }))
     .catch(err => { b.disabled = false; el('fileNote').textContent = 'Delete failed: ' + err.message; });
 });
+
+// Upload: sent in 32 KB pieces, each after the board answered the last, so the
+// board is never sent more than it can write (it has no flow control).
+const UP_PIECE = 32 * 1024;
+async function uploadFile() {
+  const file = el('upFile').files[0];
+  if (!file) { el('upNote').textContent = 'Choose a file first.'; return; }
+  const name = file.name;
+  let path;
+  if (name.toLowerCase() === 'config.json') path = '/config.json';
+  else if (/\.fseq$/i.test(name)) path = '/sequences/' + name;
+  else { el('upNote').textContent = 'Only .fseq sequences and config.json can be uploaded.'; return; }
+  if (name.length > 40 || !/^[A-Za-z0-9_. -]+$/.test(name) || name.includes('..')) {
+    el('upNote').textContent = 'Rename it first: up to 40 letters, digits, spaces, _ - or .'; return;
+  }
+  if (!file.size) { el('upNote').textContent = 'That file is empty.'; return; }
+  el('upBtn').disabled = true;
+  const prog = el('upProg');
+  prog.style.display = ''; prog.value = 0;
+  const t0 = Date.now();
+  try {
+    for (let off = 0; off < file.size; off += UP_PIECE) {
+      const fd = new FormData();
+      fd.append('file', file.slice(off, off + UP_PIECE), name);
+      const q = new URLSearchParams({ path, offset: off, total: file.size });
+      const r = await fetch('/api/files?' + q, { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      const done = Math.min(off + UP_PIECE, file.size);
+      prog.value = Math.round(done * 100 / file.size);
+      el('upNote').textContent = 'Uploading ' + name + ': ' + fmtSize(done) + ' of ' + fmtSize(file.size);
+    }
+    el('upNote').textContent = 'Uploaded ' + name + ' (' + fmtSize(file.size) + ') in ' +
+                               Math.round((Date.now() - t0) / 1000) + ' s.';
+    el('upFile').value = '';
+    load();
+  } catch (err) {
+    el('upNote').textContent = 'Upload failed: ' + err.message;
+  } finally {
+    el('upBtn').disabled = false;
+    prog.style.display = 'none';
+  }
+}
 
 function formatSd() {
   if (!confirm('Erase the SD card and format it as FAT32? Everything on the card will be lost.')) return;
