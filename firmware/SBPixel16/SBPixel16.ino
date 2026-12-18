@@ -2,7 +2,8 @@
  * SBPixel16.ino
  *
  * 16-port WS2812 pixel controller for ESP32-P4-EV
- * Input: E1.31 (sACN) or DDP over Ethernet
+ * Input: E1.31 (sACN) or DDP over Ethernet, or FSEQ files on microSD, played
+ *        alone or as an FPP MultiSync remote
  * Config: web UI + REST API, stored in LittleFS as /config.json
  * Output: PARLIO parallel DMA — all 16 strips driven simultaneously
  *
@@ -29,8 +30,10 @@
 #include "parlio_ws2812.h"
 #include "dmx_output.h"
 #include "fseq_player.h"
+#include "fpp_sync.h"
 #include "net_menu.h"
 #include "show_clock.h"
+static FppSync fppSync;                 // FPP MultiSync discovery + remote mode
 #include "page_index.h"
 #include "page_config.h"
 #include "page_ota.h"
@@ -72,6 +75,7 @@ uint16_t g_fseqCount   = 0;
 uint32_t g_fseqFrame   = 0;
 uint32_t g_fseqFrames  = 0;
 char     g_fseqName[32] = {0};
+char     g_fppMissing[64] = {0};
 char     g_hostname[24] = "SBPixel16";
 char     g_macStr[18]   = {0};
 static SbDiscovery discovery;
@@ -400,6 +404,7 @@ void ethEvent(arduino_event_id_t event) {
         e131Udp.begin(E131_UDP_PORT);
         ddpUdp.begin(DDP_UDP_PORT);
         Serial.println("UDP listeners started");
+        fppSync.networkUp();
         discovery.begin("sbpixel16", g_hostname, g_macStr, FW_VERSION, FW_BUILD);
         showClock.startNtp(cfg.ntpServer, cfg.tz);
         updateOLED();
@@ -519,6 +524,27 @@ void updateOLED() {
             oled.setCursor(0, 36);
             oled.print(row36);
         }
+    } else if (cfg.protocol == PROTO_FPP) {
+        oled.print("FPP Remote FPS:");
+        oled.print(g_fps);
+        // Row 27: what's playing (or why not). Row 36: who we follow.
+        char row[22];
+        if (g_sdFormatState == SDFMT_RUNNING) strlcpy(row, "Formatting SD...", sizeof(row));
+        else if (!g_sdMounted)  strlcpy(row, strcmp(g_sdError, "unformatted") == 0
+                                             ? "SD: not FAT32" : "No SD card", sizeof(row));
+        else if (g_fseqName[0]) {
+            const char *slash = strrchr(g_fseqName, '/');
+            strlcpy(row, slash ? slash + 1 : g_fseqName, sizeof(row));
+        }
+        else if (g_fppMissing[0]) snprintf(row, sizeof(row), "No: %s", g_fppMissing);
+        else                      strlcpy(row, "Idle", sizeof(row));
+        oled.setCursor(0, 27);
+        oled.print(row);
+        if (g_testMode != 5 && g_testMode != 7) {
+            oled.setCursor(0, 36);
+            if (fppSync.syncPackets()) { oled.print("From "); oled.print(fppSync.master().toString()); }
+            else oled.print("Waiting for FPP");
+        }
     } else {
         oled.print(cfg.protocol == PROTO_DDP ? "DDP" : "E1.31");
         oled.print("  FPS:");
@@ -598,8 +624,11 @@ void setupDmx() {
 
 static void parseE131() {
     int pktLen = e131Udp.parsePacket();
-    if (pktLen < 638) return;
+    // parsePacket() returns nothing more while any of a packet is unread, so
+    // always clear() what isn't wanted.
+    if (pktLen < 638) { e131Udp.clear(); return; }
     e131Udp.read(e131Buf, sizeof(e131Buf));
+    e131Udp.clear();
 
     if (memcmp(&e131Buf[4], ACN_ID, 12) != 0) return;
     uint32_t rootVec  = ((uint32_t)e131Buf[18] << 24) | ((uint32_t)e131Buf[19] << 16) |
@@ -654,8 +683,9 @@ static void parseE131() {
 
 static void parseDDP() {
     int pktLen = ddpUdp.parsePacket();
-    if (pktLen < 10) return;
+    if (pktLen < 10) { ddpUdp.clear(); return; }
     int len = ddpUdp.read(ddpBuf, sizeof(ddpBuf));
+    ddpUdp.clear();
 
     uint8_t  flags  = ddpBuf[0];
     uint8_t  type   = ddpBuf[2];
@@ -1004,8 +1034,8 @@ static bool playTriggeredFseq(const String &path) {
 // so they neither draw over it nor pile up in the socket.
 static void dropInput() {
     if (!s_ethConnected) return;
-    for (int i = 0; i < 64 && e131Udp.parsePacket() > 0; i++) {}
-    for (int i = 0; i < 64 && ddpUdp.parsePacket() > 0; i++) {}
+    for (int i = 0; i < 64 && e131Udp.parsePacket() > 0; i++) e131Udp.clear();
+    for (int i = 0; i < 64 && ddpUdp.parsePacket() > 0; i++) ddpUdp.clear();
 }
 
 static uint32_t s_refreshTimer = 0;
@@ -1033,7 +1063,7 @@ void loop() {
     // by a timeout if the upload aborts without a final chunk.
     if (g_otaActive) {
         if (now - g_otaLastMs > 5000) g_otaActive = false;
-        else { delay(2); return; }
+        else { fppSync.discard(); delay(2); return; }
     }
 
     // SD format requested via POST /api/sd/format. Runs here, not in the web
@@ -1044,6 +1074,24 @@ void loop() {
     }
 
     if (s_ethConnected) discovery.poll();
+
+    // Into or out of FPP remote mode: close what was playing and go dark.
+    static uint8_t s_prevProtocol = cfg.protocol;
+    if (cfg.protocol != s_prevProtocol) {
+        if (cfg.protocol == PROTO_FPP || s_prevProtocol == PROTO_FPP) {
+            fseq.rest();
+            g_fppMissing[0] = 0;
+            memset(rawBuf, 0, sizeof(rawBuf));
+            memset(dmxBuf, 0, sizeof(dmxBuf));
+        }
+        s_prevProtocol = cfg.protocol;
+    }
+    // FPP discovery (every mode) and sync packets (remote mode).
+    if (s_ethConnected && fppSync.poll(fseq, cfg, ETH.localIP(), g_hostname) &&
+        g_testMode == 0 && !fseq.oneShot()) {
+        memset(rawBuf, 0, sizeof(rawBuf));
+        memset(dmxBuf, 0, sizeof(dmxBuf));
+    }
     showClock.loop();
     if (g_clockReconfig) {             // time zone / NTP server changed
         g_clockReconfig = false;
@@ -1093,6 +1141,15 @@ void loop() {
                 memset(rawBuf, 0, sizeof(rawBuf));
                 memset(dmxBuf, 0, sizeof(dmxBuf));
             }
+        } else if (cfg.protocol == PROTO_FPP) {
+            // Dark whenever the FPP player has nothing playing.
+            static bool s_remoteLit = false;
+            bool lit = fseq.remoteTick(rawBuf, cfg, dmxBuf);
+            if (s_remoteLit && !lit) {
+                memset(rawBuf, 0, sizeof(rawBuf));
+                memset(dmxBuf, 0, sizeof(dmxBuf));
+            }
+            s_remoteLit = lit;
         } else if (s_ethConnected) {
             if (cfg.protocol == PROTO_E131) parseE131();
             else                            parseDDP();

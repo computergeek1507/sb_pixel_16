@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      30                     // build number (bump each flashed build)
+#define FW_BUILD      31                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -132,6 +132,7 @@
 #define PROTO_E131  0
 #define PROTO_DDP   1
 #define PROTO_FSEQ  2   // play FSEQ files from microSD in an endless loop
+#define PROTO_FPP   3   // FPP remote: play FSEQ files from microSD in sync with an FPP player
 
 // ── Config structs ────────────────────────────────────────────────────────────
 
@@ -222,6 +223,7 @@ extern volatile bool g_sdDeletePending;   //   ...set once g_sdDeletePath is fil
 extern uint32_t g_fseqFrame;    // current frame of the playing sequence
 extern uint32_t g_fseqFrames;   // total frames in the playing sequence
 extern char     g_fseqName[32]; // file name currently playing
+extern char     g_fppMissing[64]; // sequence the FPP player asked for that can't be played ("" = none)
 extern char     g_hostname[24]; // "SBPixel16-A1B2" (last MAC bytes): hostname, mDNS, discovery
 extern char     g_macStr[18];
 extern char     g_trigStatus[96];  // last trigger input event, for /api/status   // Ethernet MAC "AA:BB:CC:DD:EE:FF"

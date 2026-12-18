@@ -6,6 +6,9 @@
 // absolute-channel model as the E1.31 / DDP parsers, so per-port start
 // channel, color order, brightness and grouping all apply unchanged.
 //
+// In FPP remote mode (fpp_sync.h) an FPP player picks the sequence and the
+// position instead of the playlist.
+//
 // Only compression type 0 (uncompressed) is supported; compressed files are
 // skipped. Reference: FPP/xLights FSEQ v2 file format.
 
@@ -18,6 +21,9 @@
 #define FSEQ_MAX_FRAME   262144u   // cap on per-frame bytes we will buffer
 #define SD_RETRY_MIN_MS  5000u     // remount retry backoff while the card is gone
 #define SD_RETRY_MAX_MS  60000u
+#define FPP_NAME_MAX     200       // longest sequence name taken from an FPP player
+#define REMOTE_SNAP_MS   100       // further off the master than this: jump, don't drift
+#define REMOTE_RETRY_MS  5000u     // look again for a sequence that wouldn't open
 
 struct FseqRange { uint32_t start; uint32_t len; };
 
@@ -120,6 +126,7 @@ public:
     bool deleteFile(const String &path) {
         if (!_mounted) return false;
         if (_oneShot && _oneShotPath == path) endOneShot();
+        if (_remote && _remotePath == path) endRemote();
         bool playing = _file && _curFile >= 0 && _files[_curFile] == path;
         String keep  = (!playing && _curFile >= 0) ? _files[_curFile] : String();
         if (playing) stop();
@@ -138,6 +145,8 @@ public:
     bool installFile(const String &part, const String &path) {
         if (!_mounted) return false;
         if (_oneShot && _oneShotPath == path) endOneShot();
+        if (_remote && _remotePath == path) endRemote();
+        _missName = _stoppedName = "";  // an FPP player may be waiting for this one
         bool playing = _file && _curFile >= 0 && _files[_curFile] == path;
         String keep  = (!playing && _curFile >= 0) ? _files[_curFile] : String();
         if (playing) stop();
@@ -154,6 +163,7 @@ public:
     // the next tick() starts again at the first sequence.
     void rest() {
         _oneShot = false;
+        _remote  = false;
         if (_file) _file.close();
         _curFile = -1; _started = false;
         g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
@@ -166,6 +176,7 @@ public:
     bool playOnce(const String &path) {
         if (!_mounted) { _retryAtMs = 0; retryMount(); }    // try now, not on the timer
         if (!_mounted) return false;
+        _remote = false;    // FPP remote mode: the next sync packet picks up again
         int resume = _oneShot ? _resumeFile : _curFile;
         _openIoErr = false;
         if (!openPath(path) && checkCard(_openIoErr) && _mounted) {
@@ -217,6 +228,71 @@ public:
         }
     }
 
+    // ── FPP remote mode (see fpp_sync.h) ──────────────────────────────────────
+    // The FPP player names the sequence and says where it is; we play our own
+    // copy from the SD card. Between sync packets (2-10 a second) our clock
+    // runs on, so a lost packet doesn't show, and if the player vanishes the
+    // sequence plays to its end. A triggered sequence (playOnce) has priority:
+    // packets are ignored until it ends, then the next one joins mid-sequence.
+
+    // Get [name] ready at its first frame; it plays from remoteStart().
+    void remoteOpen(const char *name) {
+        if (_oneShot) return;
+        if (_remote && !_remoteRunning && _remoteName == name) return;  // repeated packet
+        _stoppedName = "";
+        openRemote(name);
+    }
+
+    void remoteStart(const char *name) {
+        if (_oneShot) return;
+        if (_remote && _remoteRunning && _remoteName == name) return;   // repeated packet
+        _stoppedName = "";
+        if (!(_remote && _remoteName == name) && !openRemote(name)) return;
+        startRemoteAt(0);
+    }
+
+    void remoteStop(const char *name) {
+        if (_remote && _remoteName == name) endRemote();
+    }
+
+    // The player is at [frame], [ms] into the sequence ([ms] 0 = not given).
+    void remoteSync(const char *name, uint32_t frame, uint32_t ms) {
+        if (_oneShot) return;
+        if (!(_remote && _remoteName == name)) {
+            // Not playing it: we were off or busy when it started, so join in.
+            // But a packet from around where it just stopped or ended is only
+            // late (or the player's copy is longer), so don't reopen for that.
+            uint32_t at = ms ? ms : frame * 25;
+            if (_stoppedName == name && at >= _stoppedFrom) return;
+            if (_missName == name && millis() - _missAt < REMOTE_RETRY_MS) return;
+            if (!openRemote(name)) return;
+        }
+        // The time, not the frame number: our copy may have another frame rate.
+        uint32_t pos = ms ? ms : frame * _stepMs;
+        if (!_remoteRunning) { startRemoteAt(pos); return; }
+        int32_t err = (int32_t)(pos - (millis() - _remoteBase));
+        // Network jitter is averaged out; a real jump is followed at once.
+        _remoteBase -= (err > REMOTE_SNAP_MS || err < -REMOTE_SNAP_MS) ? err : err / 4;
+    }
+
+    // Called from loop() in FPP remote mode: draws the frame that is due.
+    // False while no sequence is playing (the outputs should be dark).
+    bool remoteTick(uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg, uint8_t *dmxBuf) {
+        if (!_mounted) { retryMount(); return false; }
+        if (!_remote || !_remoteRunning) return false;
+
+        int32_t at = (int32_t)(millis() - _remoteBase);
+        uint32_t due = at > 0 ? (uint32_t)at / _stepMs : 0;
+        if (due >= _frameCount) { endRemote(); return false; }
+        // Already showing it (or easing back onto the player's time).
+        if (_started && (due == _curFrame || due + 1 == _curFrame)) return true;
+        _started  = true;
+        _curFrame = due;
+        if (applyFrame(rawBuf, cfg, dmxBuf)) _readFails = 0;
+        else if (checkCard(true)) return false;     // the next sync packet reopens it
+        return true;
+    }
+
 private:
     bool     _begun   = false;
     bool     _mounted = false;
@@ -243,6 +319,16 @@ private:
     String   _oneShotPath;
     int      _resumeFile = -1;      // playlist entry it interrupted (-1 none)
 
+    bool     _remote        = false;    // an FPP player's sequence is open
+    bool     _remoteRunning = false;    // ...and started
+    String   _remoteName;               // as the player names it
+    String   _remotePath;               // on the card
+    uint32_t _remoteBase    = 0;        // millis() at its first frame
+    String   _stoppedName;              // last one that stopped or ended...
+    uint32_t _stoppedFrom   = 0;        // ...and the position (ms) to ignore it from
+    String   _missName;                 // last one that wouldn't open, and when
+    uint32_t _missAt        = 0;
+
     uint32_t _retryAtMs   = 0;      // next remount attempt while unmounted
     uint32_t _retryGapMs  = SD_RETRY_MIN_MS;
     uint32_t _lastCheckMs = 0;      // last card health check after an I/O error
@@ -267,6 +353,7 @@ private:
         Serial.println("SD: card stopped responding — remounting");
         if (_file) _file.close();
         _oneShot = false;
+        _remote  = false;
         _fileCount = 0; _curFile = -1; _started = false;
         g_fseqCount = 0; g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
         _mounted = false; g_sdMounted = false;   // web pages stop touching it first
@@ -307,6 +394,57 @@ private:
         g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
     }
 
+    bool openRemote(const char *name) {
+        if (_file) _file.close();
+        _remote = _remoteRunning = false;
+        _curFile = -1;
+        g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+
+        String path = String(FSEQ_DIR "/") + name;
+        bool there = _mounted && SDCard.exists(path);
+        if (!there || !openPath(path)) {
+            _missName = name;
+            _missAt   = millis();
+            remoteProblem(name);
+            Serial.printf("FPP: can't play %s%s\n", path.c_str(), there ? "" : " (not on the SD card)");
+            if (_mounted) checkCard();          // missing because the card is gone?
+            return false;
+        }
+        _missName = "";
+        remoteProblem("");
+        _remote     = true;
+        _remoteName = name;
+        _remotePath = path;
+        return true;
+    }
+
+    void startRemoteAt(uint32_t ms) {
+        _remoteRunning = true;
+        _remoteBase    = millis() - ms;
+        _stoppedName   = "";
+    }
+
+    void endRemote() {
+        if (_remoteRunning) {
+            int32_t at = (int32_t)(millis() - _remoteBase);
+            _stoppedName = _remoteName;
+            _stoppedFrom = at > 1000 ? (uint32_t)at - 1000 : 1;
+        }
+        _remote = _remoteRunning = false;
+        if (_file) _file.close();
+        _started = false;
+        g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+    }
+
+    // g_fppMissing for /api/status and the OLED. The name came off the network:
+    // keep it safe inside a JSON string.
+    static void remoteProblem(const char *name) {
+        size_t o = 0;
+        for (; *name && o < sizeof(g_fppMissing) - 1; name++)
+            g_fppMissing[o++] = (*name == '"' || *name == '\\' || (uint8_t)*name < 0x20) ? '\'' : *name;
+        g_fppMissing[o] = 0;
+    }
+
     // ── helpers ───────────────────────────────────────────────────────────────
 
     // Rescan the playlist, then find the sequence that was playing ([keep])
@@ -321,6 +459,7 @@ private:
     // Close the playing file and forget the playlist.
     void stop() {
         _oneShot = false;
+        _remote  = false;
         if (_file) _file.close();
         _fileCount = 0; _curFile = -1; _started = false;
         g_fseqCount = 0; g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;

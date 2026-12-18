@@ -24,6 +24,8 @@ This repository contains both the open-source **hardware** (KiCad 10) and the
 - **Network input** — E1.31 (sACN, UDP 5568) or DDP (UDP 4048), selectable at runtime.
 - **Standalone FSEQ playback** — plays uncompressed FSEQ v2 sequences (full or sparse)
   from a microSD card, looping the whole `/sequences` folder forever. No network needed.
+- **FPP remote mode** — plays its SD card sequences in sync with an FPP player
+  (MultiSync), and shows up in FPP's MultiSync page and xLights' discovery.
 - **Single-universe DMX512 output** — optional, generated on UART1 (250 kbaud, 8N2).
 - **Web UI + REST API** — configure network, protocol, and per-port settings from a
   browser; config persists in LittleFS as `/config.json`.
@@ -50,6 +52,7 @@ This repository contains both the open-source **hardware** (KiCad 10) and the
 │   ├── parlio_ws2812.h      PARLIO parallel WS2812 DMA driver
 │   ├── dmx_output.h         single-universe DMX512 output
 │   ├── fseq_player.h        microSD FSEQ v2 player (uncompressed/sparse)
+│   ├── fpp_sync.h           FPP MultiSync discovery + remote mode
 │   ├── net_menu.h           two-button OLED network editor
 │   ├── data/                web UI source (packed into the LittleFS image)
 │   └── page_*.h             web UI pages + REST API handlers
@@ -137,7 +140,7 @@ In FSEQ mode (playing sequences from the SD card) the controller either **loops 
 - `days` is a bit mask, bit 0 = Sunday … bit 6 = Saturday (127 = every day). An end before the start runs past midnight and belongs to the day it starts on; start = end plays all day.
 - Outside the window the outputs are dark, and each window starts again at the first sequence.
 - **Play with no time** (`playNoTime`): what to do while the clock isn't set — play anyway (default) or stay dark.
-- The schedule is ignored in E1.31 and DDP mode.
+- The schedule is ignored in E1.31, DDP and FPP remote mode.
 
 The time comes from, best first: **network time** (`ntp`, re-synced hourly) in the POSIX time zone `tz` (daylight saving included); an **RTC module** (`rtc`: DS3231, PCF8523, DS1307 or `none`) wired to the OLED's I2C pins (GPIO7 SDA / GPIO8 SCL), read at boot and set whenever network time or the web page sets the clock, so the schedule survives power cuts with no network; or **Set from this computer** on the Schedule page. The clock also survives a software restart (reboot, OTA). `/api/status` reports `localTime`, `timeSource` (`ntp`, `rtc`, `manual`, `kept`, `none`), `rtc` (found), `schedule` and `show` (`always`, `on`, `off`, `no time, playing`, `no time, dark`). The OLED shows a spinner next to the playing sequence, and a line with the time and schedule: "Fri 12:25  Loop", "12:25 on til 23:00" or "12:25 off til 17:00".
 
@@ -165,11 +168,24 @@ Each board names itself `SBPixel16-A1B2` from the last two bytes of its Ethernet
 
 `firmware/SBPixel16/sb_discovery.h` is shared with the SB Player firmware (keep the copies the same). `/api/status` also reports `name` and `mac`.
 
+**FPP and xLights** find the board too, in every input mode: it answers FPP MultiSync pings (UDP **32320**; multicast 239.70.80.80, broadcast or unicast) and announces itself at power-up, when the input protocol changes and once an hour. FPP has no system type for this board, so it is listed as an *other* system (type `0xC0`), model `SBPixel16`, with its channel ranges and mode (remote, player for FSEQ, bridge for E1.31/DDP). xLights' FPP Connect doesn't upload to that type; use the **SD Card** page or SB Show Builder.
+
+### FPP remote mode
+
+Set the input protocol to **FPP Remote** (Network page, or `protocol: 3`) and the board follows an FPP player, playing its own copy of each sequence from the SD card:
+
+1. On the player, turn on **Send MultiSync Packets** (multicast or broadcast; with unicast, add this board's IP to the remotes).
+2. Put every sequence in `/sequences` on this board's card, with the **same file name** as on the player. It must be **uncompressed** FSEQ v2, even if the player's copy is compressed. The frame rate may differ: the board follows the player's time, not its frame numbers.
+
+The board starts, stops and seeks with the player, joins in the middle of a sequence if it was off when it started, and is dark when the player is stopped. Between packets it keeps its own time, so if the player disappears the sequence plays to its end. A trigger input's sequence plays over the show, which is then picked up again at the right place. Only sequence sync is used: no audio/video and no FPP commands.
+
+The dashboard and OLED show the player followed, the sequence, and any the board can't play. `/api/status` reports `fppPackets`, `fppMaster` and `fppMissing` (the sequence that is missing from the card or won't play; the SD Card page says why).
+
 ### Key defaults
 
 - Refresh rate: ~40 fps (25 ms frame interval)
 - Max pixels per port: 340 (configurable in `SBPixel16.h`)
-- Input protocols: `0` = E1.31, `1` = DDP, `2` = FSEQ (SD card)
+- Input protocols: `0` = E1.31, `1` = DDP, `2` = FSEQ (SD card), `3` = FPP remote (SD card)
 - Data timeout: outputs blank after 1 s with no packets
 - E1.31 UDP port 5568 · DDP UDP port 4048 · HTTP port 80
 - DDP: standard v1 header (offset in bytes 4–7, length in 8–9, optional

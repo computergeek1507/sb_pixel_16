@@ -21,7 +21,7 @@
   .row > div { flex: 1; }
   fieldset { border: 1px solid #0f3460; border-radius: 6px; margin-bottom: 1em; padding: 0.8em 1em; }
   legend   { color: #e94560; font-weight: bold; padding: 0 0.4em; }
-  .radio-row { display: flex; gap: 2em; align-items: center; margin-bottom: 0.8em; }
+  .radio-row { display: flex; flex-wrap: wrap; gap: 0.6em 2em; align-items: center; margin-bottom: 0.8em; }
   .radio-row label { color: #e0e0e0; font-size: 1em; margin-bottom: 0; }
   #e131opts { margin-top: 0.5em; }
   .toggle-row { display: flex; align-items: center; gap: 0.6em; margin-bottom: 1em; }
@@ -70,10 +70,16 @@
       <label><input type="radio" name="proto" value="0" id="r_e131"> E1.31 (sACN)</label>
       <label><input type="radio" name="proto" value="1" id="r_ddp">  DDP</label>
       <label><input type="radio" name="proto" value="2" id="r_fseq"> FSEQ (SD)</label>
+      <label><input type="radio" name="proto" value="3" id="r_fpp"> FPP Remote</label>
     </div>
     <div id="fseqnote" style="display:none;font-size:0.85em;color:#888;margin:0 0 0.5em;">
       Plays every <code>.fseq</code> in <code>/sequences</code> on the SD card,
       alphabetically, looping forever. Uncompressed FSEQ only.
+    </div>
+    <div id="fppnote" style="display:none;font-size:0.85em;color:#888;margin:0 0 0.5em;">
+      Follows an FPP player that has <b>Send MultiSync Packets</b> on: plays this board's own
+      copy of each sequence, from <code>/sequences</code> on the SD card, in step with it. The
+      file name must match the player's. Uncompressed FSEQ only.
     </div>
     <div id="e131opts">
       <div class="row">
@@ -146,6 +152,7 @@ function refreshProtoUI() {
   const p = selProto();
   document.getElementById('e131opts').style.display = p === 0 ? '' : 'none';
   document.getElementById('fseqnote').style.display = p === 2 ? '' : 'none';
+  document.getElementById('fppnote').style.display = p === 3 ? '' : 'none';
 }
 
 function save() {

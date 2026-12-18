@@ -39,6 +39,8 @@
   <div class="stat"><span>SD card</span>         <a id="sd" class="badge" href="sd.html" title="SD Card page">—</a></div>
   <div class="stat" id="npRow" style="display:none">
     <span>Now playing</span> <span id="np" style="color:#e94560;font-weight:bold;">—</span></div>
+  <div class="stat" id="fppRow" style="display:none">
+    <span>FPP player</span> <span id="fpp" class="badge">—</span></div>
   <div class="stat"><span>Test mode</span>       <span id="test" class="badge">OFF</span></div>
   <div class="stat"><span>Uptime</span>          <span class="val" id="uptime">—</span></div>
   <div class="stat"><span>Firmware</span>        <span id="fw" class="badge">—</span></div>
@@ -58,9 +60,9 @@ function poll() {
     document.getElementById('vin1').textContent  = fmtV(d.vin1_mv);
     document.getElementById('vin2').textContent  = fmtV(d.vin2_mv);
     const p = document.getElementById('proto');
-    p.textContent = d.protocol.toUpperCase();
+    p.textContent = d.protocol === 'fpp' ? 'FPP REMOTE' : d.protocol.toUpperCase();
     p.style.background = d.protocol === 'ddp' ? '#533483'
-                       : d.protocol === 'fseq' ? '#1e5631' : '#0f3460';
+                       : d.protocol === 'fseq' || d.protocol === 'fpp' ? '#1e5631' : '#0f3460';
     const sd = document.getElementById('sd');
     if (d.sdFormat === 'running') {
       sd.textContent = 'Formatting…';
@@ -75,12 +77,20 @@ function poll() {
       sd.style.background = '#7a1e2e';
     }
     const npRow = document.getElementById('npRow');
-    if (d.protocol === 'fseq' && d.fseqName) {
+    if ((d.protocol === 'fseq' || d.protocol === 'fpp') && d.fseqName) {
       npRow.style.display = '';
       document.getElementById('np').textContent =
         d.fseqName.split('/').pop() + '  (' + d.fseqFrame + '/' + d.fseqFrames + ')';
     } else {
       npRow.style.display = 'none';
+    }
+    document.getElementById('fppRow').style.display = d.protocol === 'fpp' ? '' : 'none';
+    if (d.protocol === 'fpp') {
+      const f = document.getElementById('fpp');
+      f.textContent = d.fppMissing ? "Can't play " + d.fppMissing + ' (see SD Card page)'
+                    : d.fppPackets ? d.fppMaster + ' — ' + d.fppPackets + ' packets'
+                    : 'Waiting for sync packets';
+      f.style.background = d.fppMissing ? '#7a1e2e' : d.fppPackets ? '#1e5631' : '#0f3460';
     }
     if (d.uptime !== undefined) document.getElementById('uptime').textContent = fmtUp(d.uptime);
     const t = document.getElementById('test');

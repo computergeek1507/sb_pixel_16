@@ -2,7 +2,7 @@
 
 // GET /api/status  — live runtime stats
 void get_status(AsyncWebServerRequest *request) {
-    char buf[1200];
+    char buf[1500];
     // Clock: local time "YYYY-MM-DD HH:MM:SS", or "" when unknown.
     char local[24] = "";
     if (showClock.valid()) {
@@ -21,6 +21,7 @@ void get_status(AsyncWebServerRequest *request) {
     }
     const char *proto = cfg.protocol == PROTO_DDP  ? "ddp"
                       : cfg.protocol == PROTO_FSEQ ? "fseq"
+                      : cfg.protocol == PROTO_FPP  ? "fpp"
                                                    : "e131";
     snprintf(buf, sizeof(buf),
         "{\"fps\":%lu,\"e131Packets\":%lu,\"ddpPackets\":%lu"
@@ -36,6 +37,7 @@ void get_status(AsyncWebServerRequest *request) {
         ",\"name\":\"%s\",\"mac\":\"%s\""
         ",\"time\":%lld,\"localTime\":\"%s\",\"timeSource\":\"%s\",\"rtc\":%s"
         ",\"schedule\":%s,\"show\":\"%s\""
+        ",\"fppPackets\":%lu,\"fppMaster\":\"%s\",\"fppMissing\":\"%s\""
         ",\"trigger\":\"%s\",\"inputs\":[%s,%s]}",
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
@@ -67,6 +69,9 @@ void get_status(AsyncWebServerRequest *request) {
         showClock.valid() ? (long long)time(nullptr) : 0LL, local,
         showClock.sourceName(), showClock.rtcFound() ? "true" : "false",
         cfg.schedEnabled ? "true" : "false", showStateName(g_showState),
+        (unsigned long)fppSync.syncPackets(),
+        fppSync.syncPackets() ? fppSync.master().toString().c_str() : "",
+        g_fppMissing,
         trigStatusJson,
         digitalRead(TRIG1_PIN) == LOW ? "true" : "false",
         digitalRead(TRIG2_PIN) == LOW ? "true" : "false");
