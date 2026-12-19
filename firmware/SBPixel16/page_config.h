@@ -8,8 +8,8 @@ void saveConfig();
 // ── Validation ────────────────────────────────────────────────────────────────
 
 static bool validateConfig(const AppConfig &c, String &err) {
-    if (c.protocol > PROTO_FSEQ) {
-        err = "protocol invalid (0=E1.31, 1=DDP, 2=FSEQ)"; return false;
+    if (c.protocol > PROTO_FPP) {
+        err = "protocol invalid (0=E1.31, 1=DDP, 2=FSEQ, 3=FPP remote)"; return false;
     }
     if (c.uniSize < 1 || c.uniSize > 512) {
         err = "universeSize must be 1-512"; return false;
