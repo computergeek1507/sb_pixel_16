@@ -3,12 +3,16 @@ name: Build Firmware
 on:
   push:
     branches: [ main ]
-    paths:
+    tags: [ 'v*' ]        # v<FW_VERSION>-b<FW_BUILD>: also publishes a release
+    paths:                # (not applied to tags)
       - 'firmware/**'
+      - 'flash.py'
       - '.github/workflows/build-firmware.yml'
   pull_request:
     paths:
       - 'firmware/**'
+      - 'flash.py'
+      - '.github/workflows/build-firmware.yml'
   workflow_dispatch:
 
 jobs:
@@ -17,12 +21,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - hw: HW1
-            extra_flags: ""
-          - hw: HW2
-            extra_flags: "-DHW_VERSION=2"
-    name: Build ${{ matrix.hw }}
+        hw: [ 1, 2 ]
+        # ESP32-P4 v3.x chips and earlier ones can't run each other's firmware.
+        chip: [ pre3, v3 ]
+    env:
+      BOARD: HW${{ matrix.hw }}-${{ matrix.chip }}
+    name: Build HW${{ matrix.hw }} (${{ matrix.chip }} chip)
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -67,22 +71,103 @@ jobs:
           arduino-cli lib install --git-url https://github.com/ESP32Async/AsyncTCP
           arduino-cli lib install --git-url https://github.com/ESP32Async/ESPAsyncWebServer
 
-      - name: Compile ${{ matrix.hw }}
+      - name: Compile
         run: |
           arduino-cli compile \
-            --fqbn "esp32:esp32:esp32p4:PSRAM=enabled" \
-            --build-property "compiler.cpp.extra_flags=${{ matrix.extra_flags }}" \
-            --output-dir "build/${{ matrix.hw }}" \
+            --fqbn "esp32:esp32:esp32p4:PSRAM=enabled,ChipVariant=${{ matrix.chip == 'v3' && 'postv3' || 'prev3' }}" \
+            --build-property "compiler.cpp.extra_flags=-DHW_VERSION=${{ matrix.hw }}" \
+            --output-dir "build/$BOARD" \
             --warnings default \
             firmware/SBPixel16/SBPixel16.ino
+
+      - name: Build the web UI image
+        run: |
+          esp=~/.arduino15/packages/esp32
+          $esp/tools/mklittlefs/*/mklittlefs -c firmware/SBPixel16/data \
+            -b 4096 -p 256 -s 0x160000 "build/$BOARD/web.littlefs.bin"
+          cp $esp/hardware/esp32/3.3.8/tools/partitions/boot_app0.bin "build/$BOARD/"
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: SBPixel16-${{ matrix.hw }}
+          name: SBPixel16-${{ env.BOARD }}
           path: |
-            build/${{ matrix.hw }}/SBPixel16.ino.bin
-            build/${{ matrix.hw }}/SBPixel16.ino.merged.bin
-            build/${{ matrix.hw }}/SBPixel16.ino.bootloader.bin
-            build/${{ matrix.hw }}/SBPixel16.ino.partitions.bin
+            build/${{ env.BOARD }}/SBPixel16.ino.bin
+            build/${{ env.BOARD }}/SBPixel16.ino.merged.bin
+            build/${{ env.BOARD }}/SBPixel16.ino.bootloader.bin
+            build/${{ env.BOARD }}/SBPixel16.ino.partitions.bin
+            build/${{ env.BOARD }}/web.littlefs.bin
+            build/${{ env.BOARD }}/boot_app0.bin
           if-no-files-found: error
+
+  # One zip with every build plus flash.py. Made on every run, so packaging is
+  # tested before a tag; published as a release only for a v* tag.
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: SBPixel16-HW*
+          path: dl
+
+      - name: Package
+        run: |
+          h=firmware/SBPixel16/SBPixel16.h
+          version=$(sed -nE 's/^#define FW_VERSION +"([^"]+)".*/\1/p' $h)
+          build=$(sed -nE 's/^#define FW_BUILD +([0-9]+).*/\1/p' $h)
+          tag="v$version-b$build"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::Tag is $GITHUB_REF_NAME but SBPixel16.h says $tag"; exit 1
+          fi
+          name="SBPixel16-$tag"
+          mkdir -p "$name/firmware"
+          cp flash.py LICENSE "$name/"
+          for board in HW1-pre3 HW1-v3 HW2-pre3 HW2-v3; do
+            mkdir "$name/firmware/$board"
+            for part in bootloader.bin partitions.bin bin; do
+              cp "dl/SBPixel16-$board/SBPixel16.ino.$part" "$name/firmware/$board/"
+            done
+          done
+          cp dl/SBPixel16-HW1-v3/{web.littlefs,boot_app0}.bin "$name/firmware/"
+          zip -r "$name.zip" "$name"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+
+      - name: Test the packaged script
+        run: |
+          mkdir test && cd test && unzip -q "../$NAME.zip" && cd "$NAME"
+          for hw in 1 2; do for chip in pre3 v3; do
+            python3 flash.py --hw $hw --chip-rev $chip --port /dev/ttyNONE --web --dry-run
+          done; done
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SBPixel16-release
+          path: ${{ env.NAME }}.zip
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Firmware for the SBPixel16 controller, with a script to flash it over USB.
+
+          1. Install Python 3.10 or newer (on Kubuntu also `sudo apt install python3-venv`).
+          2. Unzip the download and plug in the controller.
+          3. In the unzipped folder run `python flash.py --web` (`python3` on Linux). Add `--hw 2` for an HW2 board.
+
+          The first run downloads esptool, so it needs internet. The script detects the chip revision and picks the matching firmware. `--web` also updates the web UI and keeps the saved settings.
+
+          **Updating over the network instead:** upload `SBPixel16.ino.bin` from the folder matching your board (`HW1` or `HW2`) and chip: `v3` for ESP32-P4 v3.0 or newer, `pre3` for older. The wrong chip's firmware will not boot.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "$NAME.zip" --verify-tag --prerelease \
+            --title "SBPixel16 $GITHUB_REF_NAME" --notes-file notes.md --generate-notes

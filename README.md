@@ -94,7 +94,10 @@ Install via the Arduino Library Manager:
 5. Upload the web UI: flash the LittleFS filesystem image — a prebuilt
    `SBPixel16.littlefs.bin` is provided, or re-flash it over the air from the web UI.
 
-**Or use the script** (Windows and Linux, Python 3.8+): `python flash.py` builds and flashes
+**No build tools?** Download the zip from the repo's **Releases** page, unzip it and run
+`python flash.py --web` in it (Windows or Linux, Python 3.10+).
+
+**Or use the script** from the repo (Windows and Linux, Python 3.8+): `python flash.py` builds and flashes
 over USB (`python3` on Linux). It needs `arduino-cli` (bundled with the Arduino IDE on Windows; on
 Linux install it on your PATH), the esp32 3.3.8 core and the libraries above. It builds for the
 chip revision it finds (in the IDE, set Tools → Chip Variant to match). Add `--hw 2` for an
@@ -111,10 +114,13 @@ On first boot with no `/config.json`, the firmware writes sensible defaults
 the revised **HW2** board (pixel ports 12–16 rerouted off the USB pins onto
 GPIO32/33/46/47/48) with `-DHW_VERSION=2`.
 
-**Prebuilt binaries:** every push builds HW1 + HW2 firmware and the KiCad fabrication
+**Prebuilt binaries:** every push builds the firmware (HW1/HW2, each for `pre3` and `v3` ESP32-P4 chips) and the KiCad fabrication
 outputs in CI — download them from the repo's **Actions** tab. When flashing over
 serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe000
 0x2000`), otherwise the bootloader keeps booting the previous OTA partition.
+
+**Making a release:** push a tag `v<FW_VERSION>-b<FW_BUILD>` matching `SBPixel16.h`, e.g.
+`v1.0.0-b31`. CI builds everything and publishes the zip with `flash.py`.
 
 ### REST API
 
