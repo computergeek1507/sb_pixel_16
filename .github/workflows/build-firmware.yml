@@ -42,9 +42,9 @@ jobs:
           path: |
             ~/.arduino15/staging
             ~/.arduino15/packages
-          key: arduino-esp32-3.3.8-${{ runner.os }}
+          key: arduino-esp32-3.3.13-${{ runner.os }}
 
-      - name: Install ESP32 core (3.3.8)
+      - name: Install ESP32 core (3.3.13)
         run: |
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls \
@@ -54,7 +54,7 @@ jobs:
           # Tool mirrors occasionally return junk statuses (e.g. "server returned 618").
           # Already-downloaded archives stay in staging, so a retry only fetches what's missing.
           for i in 1 2 3 4; do
-            arduino-cli core install esp32:esp32@3.3.8 && exit 0
+            arduino-cli core install esp32:esp32@3.3.13 && exit 0
             echo "::warning::core install attempt $i failed, retrying in 30s"
             sleep 30
           done
@@ -85,7 +85,7 @@ jobs:
           esp=~/.arduino15/packages/esp32
           $esp/tools/mklittlefs/*/mklittlefs -c firmware/SBPixel16/data \
             -b 4096 -p 256 -s 0x160000 "build/$BOARD/web.littlefs.bin"
-          cp $esp/hardware/esp32/3.3.8/tools/partitions/boot_app0.bin "build/$BOARD/"
+          cp $esp/hardware/esp32/3.3.13/tools/partitions/boot_app0.bin "build/$BOARD/"
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4

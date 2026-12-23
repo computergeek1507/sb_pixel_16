@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-CORE_VERSION = "3.3.8"      # same as .github/workflows/build-firmware.yml
+CORE_VERSION = "3.3.13"     # same as .github/workflows/build-firmware.yml
 FQBN = "esp32:esp32:esp32p4:PSRAM=enabled"
 # ESP32-P4 v3.x silicon can't run firmware built for earlier chips, or vice versa.
 CHIP_VARIANT = {"pre3": "prev3", "v3": "postv3"}

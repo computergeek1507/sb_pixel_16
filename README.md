@@ -99,7 +99,7 @@ Install via the Arduino Library Manager:
 
 **Or use the script** from the repo (Windows and Linux, Python 3.8+): `python flash.py` builds and flashes
 over USB (`python3` on Linux). It needs `arduino-cli` (bundled with the Arduino IDE on Windows; on
-Linux install it on your PATH), the esp32 3.3.8 core and the libraries above. It builds for the
+Linux install it on your PATH), the esp32 3.3.13 core and the libraries above. It builds for the
 chip revision it finds (in the IDE, set Tools → Chip Variant to match). Add `--hw 2` for an
 HW2 board, `--web` to update the web UI too (saved settings are kept), `--help` for the rest.
 
