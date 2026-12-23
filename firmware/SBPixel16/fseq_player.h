@@ -212,6 +212,10 @@ public:
     // whatever the input protocol is.
     bool oneShot() const { return _oneShot; }
 
+    // Ends a triggered sequence/playlist early, resuming whatever it
+    // interrupted. No effect if nothing triggered is playing.
+    void stopOneShot() { if (_oneShot) endOneShot(); }
+
     // Called from loop() in FSEQ mode, or while oneShot(). Advances/scatters
     // frames on the sequence's own step-time cadence; between frames it does
     // nothing.

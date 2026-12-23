@@ -40,6 +40,7 @@ static FppSync fppSync;                 // FPP MultiSync discovery + remote mode
 #include "page_files.h"
 #include "page_sd.h"
 #include "page_test.h"
+#include "page_play.h"
 #include "sb_discovery.h"
 #include "gpio_triggers.h"
 
@@ -973,6 +974,12 @@ void setupWebServer() {
     web.on("/api/test",           HTTP_POST, api_test);
     web.on("/api/trigger",        HTTP_POST, api_trigger);
 
+    web.on("/api/play", HTTP_POST,
+        [](AsyncWebServerRequest *req) {},
+        nullptr,
+        api_play);
+    web.on("/api/stop", HTTP_POST, api_stop);
+
     web.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
     web.onNotFound([](AsyncWebServerRequest *req) {
@@ -1037,6 +1044,11 @@ static bool playTriggeredFseq(const String &path) {
 static bool playTriggeredPlaylist(const String *paths, int count, bool repeat) {
     fseq.begin();
     return fseq.playList(paths, count, repeat);
+}
+
+// POST /api/stop wants to end whatever a trigger (or /api/play) started early.
+static void stopTriggeredFseq() {
+    fseq.stopOneShot();
 }
 
 // While a triggered sequence plays, E1.31 / DDP packets are read and dropped

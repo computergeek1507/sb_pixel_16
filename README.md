@@ -173,6 +173,8 @@ reflashing over serial.
 | POST | `/api/sd/delete?path=…` | Delete one file in `/sequences/` or the card root (sequence, leftover `.part`, `config.json`). If it's the sequence playing, playback stops first; the playlist is rescanned, no reboot needed. Also the **Delete** buttons on the **SD Card** page |
 | POST | `/api/test?mode=N[&port=P][&color=RRGGBB]` | Test pattern: 0 off, 1 red, 2 green, 3 blue, 4 rainbow, 5 port cycle, 6 white, 7 one port `P` (1-16) in `color`. Overrides input until off. Also the **Test** page |
 | POST | `/api/trigger?input=1\|2` | Fire trigger input 1 (GPIO22) or 2 (GPIO23) as if it closed. The result shows as `trigger` in `/api/status`. Also the **Test** buttons on the **Inputs** page |
+| POST | `/api/play` | Body `{"file":"name.fseq"}` — plays one sequence from `/sequences` once, over whatever is showing; it resumes once the file ends. Same body as SB Player's own `/api/play` |
+| POST | `/api/stop` | Ends a sequence started by `/api/play` (or a trigger) early. No effect otherwise |
 | POST | `/api/time?epoch=N` | Set the clock (and the RTC, if fitted) to unix time `N`. The **Schedule** page's *Set from this computer* uses it, for a network with no time server |
 
 ### Show schedule (FSEQ mode)
