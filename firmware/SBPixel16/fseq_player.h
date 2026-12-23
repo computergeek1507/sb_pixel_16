@@ -174,22 +174,36 @@ public:
     // the interrupted sequence starts again from its top afterwards. Firing
     // again while it plays starts it over. False if it can't be played.
     bool playOnce(const String &path) {
+        return playList(&path, 1, false);
+    }
+
+    // A trigger input's playlist: play [paths[0..count)] in order, over
+    // whatever is showing, then hand back — or loop them forever if [repeat]
+    // (the interrupted item is not resumed until the input fires again).
+    // Unplayable entries are skipped, same as the main playlist. False if
+    // none of [paths] could be opened.
+    bool playList(const String *paths, int count, bool repeat) {
         if (!_mounted) { _retryAtMs = 0; retryMount(); }    // try now, not on the timer
-        if (!_mounted) return false;
+        if (!_mounted || count <= 0) return false;
         _remote = false;    // FPP remote mode: the next sync packet picks up again
         int resume = _oneShot ? _resumeFile : _curFile;
-        _openIoErr = false;
-        if (!openPath(path) && checkCard(_openIoErr) && _mounted) {
+        _oneShotCount  = min(count, FSEQ_MAX_FILES);
+        for (int i = 0; i < _oneShotCount; i++) _oneShotQueue[i] = paths[i];
+        _oneShotRepeat = repeat;
+        _openIoErr     = false;
+
+        bool opened = openOneShotFrom(0);
+        if (!opened && checkCard(_openIoErr) && _mounted) {
             resume = _curFile;                          // the remount reset the list
-            openPath(path);
+            opened = openOneShotFrom(0);
         }
-        if (!_file) {
+        if (!opened) {
             _resumeFile = resume;
             endOneShot();
             return false;
         }
         _oneShot     = true;
-        _oneShotPath = path;
+        _oneShotPath = _oneShotQueue[_oneShotIdx];
         _resumeFile  = resume;
         return true;
     }
@@ -223,8 +237,14 @@ public:
         }
 
         if (++_curFrame >= _frameCount) {
-            if (_oneShot) endOneShot();         // back to whatever was showing
-            else          openNextPlayable();   // wraps at end of list
+            if (_oneShot) {
+                _oneShotIdx++;
+                if (_oneShotIdx >= _oneShotCount && _oneShotRepeat) _oneShotIdx = 0;
+                if (_oneShotIdx >= _oneShotCount || !openOneShotFrom(_oneShotIdx))
+                    endOneShot();                // list exhausted (or none of the rest opened)
+            } else {
+                openNextPlayable();              // wraps at end of list
+            }
         }
     }
 
@@ -315,9 +335,13 @@ private:
     uint8_t *_frameBuf = nullptr;
     size_t   _frameCap = 0;
 
-    bool     _oneShot    = false;   // a triggered sequence is playing
+    bool     _oneShot    = false;   // a triggered sequence/playlist is playing
     String   _oneShotPath;
     int      _resumeFile = -1;      // playlist entry it interrupted (-1 none)
+    String   _oneShotQueue[FSEQ_MAX_FILES];  // triggered playlist entries (1 for a single file)
+    int      _oneShotCount  = 0;
+    int      _oneShotIdx    = 0;
+    bool     _oneShotRepeat = false;
 
     bool     _remote        = false;    // an FPP player's sequence is open
     bool     _remoteRunning = false;    // ...and started
@@ -384,14 +408,25 @@ private:
         }
     }
 
-    // The triggered sequence ended (or couldn't open): close it, so the next
-    // tick() in FSEQ mode reopens the sequence it interrupted, from the top.
+    // The triggered sequence/playlist ended (or couldn't open): close it, so
+    // the next tick() in FSEQ mode reopens the sequence it interrupted, from
+    // the top.
     void endOneShot() {
         _oneShot = false;
+        _oneShotCount = _oneShotIdx = 0;
         if (_file) _file.close();
         _curFile = _resumeFile >= 0 ? _resumeFile - 1 : -1;
         _started = false;
         g_fseqName[0] = 0; g_fseqFrame = 0; g_fseqFrames = 0;
+    }
+
+    // Open _oneShotQueue starting at [from], skipping entries that won't
+    // open (same policy as openNextPlayable), and leave _oneShotIdx at the
+    // one that did. False if none of them could be opened.
+    bool openOneShotFrom(int from) {
+        for (_oneShotIdx = from; _oneShotIdx < _oneShotCount; _oneShotIdx++)
+            if (openPath(_oneShotQueue[_oneShotIdx])) return true;
+        return false;
     }
 
     bool openRemote(const char *name) {

@@ -12,10 +12,14 @@
 // never waits on the network.
 
 #include <NetworkClient.h>
+#include <ArduinoJson.h>
 #include "SBPixel16.h"
+#include "sd_card.h"
+#include "fseq_player.h"   // FSEQ_MAX_FILES, FSEQ_DIR
 
 // Defined in the .ino (the player lives there).
 static bool playTriggeredFseq(const String &path);
+static bool playTriggeredPlaylist(const String *paths, int count, bool repeat);
 
 static const uint8_t TRIG_PINS[TRIG_COUNT] = { TRIG1_PIN, TRIG2_PIN };
 
@@ -60,6 +64,33 @@ static int postFppCommand(const char *host, const char *body, String &reply) {
     return code;
 }
 
+// Reads /playlists/[name] (".json" appended if missing) from the SD card —
+// {"repeat":bool,"entries":["a.fseq","b.fseq",...]}, entries relative to
+// /sequences, the same format SB Player's playlists use — into [paths] (up to
+// [cap] entries, each turned into a full /sequences/... path) and [repeat].
+// Returns the entry count, or 0 if the file is missing, empty, or bad.
+static int loadPlaylistEntries(const String &name, String *paths, int cap, bool &repeat) {
+    repeat = false;
+    if (name.isEmpty()) return 0;
+    String path = "/playlists/" + name;
+    if (!path.endsWith(".json")) path += ".json";
+    File f = SDCard.open(path, FILE_READ);
+    if (!f) return 0;
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    if (err) return 0;
+    repeat = doc["repeat"] | false;
+    int n = 0;
+    for (JsonVariantConst e : doc["entries"].as<JsonArrayConst>()) {
+        if (n >= cap) break;
+        const char *file = e.as<const char*>();
+        if (!file || !*file) continue;
+        paths[n++] = String(FSEQ_DIR "/") + file;
+    }
+    return n;
+}
+
 static void presetTask(void *) {
     PresetRequest r;
     for (;;) {
@@ -91,6 +122,19 @@ bool fireTrigger(int i) {
         }
         trigSay("GPIO%u: playing %s", pin, t.fseq.c_str());
         return true;
+    case TRIG_PLAYLIST: {
+        if (t.playlist.isEmpty()) { trigSay("GPIO%u: no playlist chosen", pin); return false; }
+        static String s_plPaths[FSEQ_MAX_FILES];
+        bool repeat = false;
+        int n = loadPlaylistEntries(t.playlist, s_plPaths, FSEQ_MAX_FILES, repeat);
+        if (n == 0) { trigSay("GPIO%u: can't load playlist %s", pin, t.playlist.c_str()); return false; }
+        if (!playTriggeredPlaylist(s_plPaths, n, repeat)) {
+            trigSay("GPIO%u: can't play playlist %s", pin, t.playlist.c_str());
+            return false;
+        }
+        trigSay("GPIO%u: playing playlist %s (%d)", pin, t.playlist.c_str(), n);
+        return true;
+    }
     case TRIG_PRESET: {
         if (cfg.fppHost.isEmpty()) { trigSay("GPIO%u: no FPP address set", pin); return false; }
         PresetRequest r = {};

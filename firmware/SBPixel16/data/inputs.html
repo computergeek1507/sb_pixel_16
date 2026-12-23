@@ -57,9 +57,13 @@
   <div id="msg"></div>
   <p class="note">Wire a button, PIR or relay contact between an input and GND on the 4-pin
     <b>GPIO</b> header (J19: pin 1 = GPIO23, pin 2 = GND, pin 3 = GPIO22, pin 4 = GND). It fires
-    when the contact closes; holding it closed fires once. A sequence plays once over whatever is
-    showing (the SD playlist, E1.31 or DDP), then the show carries on; in SD card mode the
-    sequence it interrupted starts again. Firing again while it plays starts it over.</p>
+    when the contact closes; holding it closed fires once. A sequence or playlist plays once (or
+    loops, if its own playlist file says <code>"repeat":true</code>) over whatever is showing (the
+    SD playlist, E1.31 or DDP), then the show carries on; in SD card mode the sequence it
+    interrupted starts again. Firing again while it plays starts it over. A playlist is a JSON file
+    at <code>/playlists/&lt;name&gt;.json</code> on the SD card, e.g.
+    <code>{"repeat":true,"entries":["show1.fseq","show2.fseq"]}</code> — the same format SB
+    Player uses.</p>
 </div>
 
 <script>
@@ -76,6 +80,7 @@ el('inputs').innerHTML = INPUTS.map((p, i) => `
       <option value="0">Do nothing</option>
       <option value="1">Play a sequence from the SD card</option>
       <option value="2">Run an FPP preset slot</option>
+      <option value="3">Start a playlist</option>
     </select>
   </div>
   <div class="stat hide" id="fseqRow${i}">
@@ -83,6 +88,9 @@ el('inputs').innerHTML = INPUTS.map((p, i) => `
   </div>
   <div class="stat hide" id="slotRow${i}">
     <span>Preset slot</span><input id="slot${i}" type="number" min="1" max="255" value="1" style="width:5em">
+  </div>
+  <div class="stat hide" id="playlistRow${i}">
+    <span>Playlist</span><input id="playlist${i}" size="22" placeholder="e.g. halloween.json">
   </div>
   <div class="stat">
     <span class="note">Fires the saved setting now, as if the input closed.</span>
@@ -94,6 +102,7 @@ function show(i) {
   const a = el('act' + i).value;
   el('fseqRow' + i).classList.toggle('hide', a !== '1');
   el('slotRow' + i).classList.toggle('hide', a !== '2');
+  el('playlistRow' + i).classList.toggle('hide', a !== '3');
 }
 
 function fillFiles(files, chosen) {
@@ -120,6 +129,7 @@ function load() {
       const x = ins[i] || {};
       el('act' + i).value = String(x.action || 0);
       el('slot' + i).value = x.slot || 1;
+      el('playlist' + i).value = x.playlist || '';
       show(i);
     });
   }).catch(() => el('msg').textContent = 'Could not load the settings.');
@@ -140,6 +150,7 @@ function save() {
     action: +el('act' + i).value,
     fseq: el('fseq' + i).value,
     slot: Math.min(255, Math.max(1, parseInt(el('slot' + i).value, 10) || 1)),
+    playlist: el('playlist' + i).value.trim(),
   }));
   const body = { triggers: { fppHost: el('fppHost').value.trim(), inputs } };
   return fetch('/api/config', { method: 'POST', headers: {'Content-Type': 'application/json'},

@@ -116,8 +116,42 @@ GPIO32/33/46/47/48) with `-DHW_VERSION=2`.
 
 **Prebuilt binaries:** every push builds the firmware (HW1/HW2, each for `pre3` and `v3` ESP32-P4 chips) and the KiCad fabrication
 outputs in CI — download them from the repo's **Actions** tab. When flashing over
-serial after an OTA, use the `.merged.bin` (or first `esptool erase-region 0xe000
-0x2000`), otherwise the bootloader keeps booting the previous OTA partition.
+serial after an OTA, use `flash.py` (below), or first run `esptool.py erase-region
+0xe000 0x2000`, otherwise the bootloader keeps booting the previous OTA partition.
+
+### Flashing a prebuilt binary manually (without `flash.py`)
+
+`flash.py --web` (above) already does this; use these steps only without Python, or
+for manual control. Each release zip / `Actions` artifact has, per board + chip variant:
+
+| File | Contents | Flash offset |
+| --- | --- | --- |
+| `SBPixel16.ino.bootloader.bin` | second-stage bootloader | `0x2000` |
+| `SBPixel16.ino.partitions.bin` | partition table | `0x8000` |
+| `boot_app0.bin` | tells the bootloader which OTA slot to boot | `0xe000` |
+| `SBPixel16.ino.bin` | the app | `0x10000` |
+| `web.littlefs.bin` (release zip) / `SBPixel16.littlefs.bin` (repo) | web UI filesystem (LittleFS) | `0x290000` |
+
+1. Install [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32/): `pip install esptool`.
+2. Connect the board over USB and note its serial port (e.g. `COM5` on Windows, `/dev/ttyUSB0` on Linux). Most ESP32-P4 boards auto-reset into the bootloader; if flashing doesn't start, hold **BOOT**, tap **RESET**, then release **BOOT**.
+3. Flash everything at its offset in one command (paths below match the release zip's `firmware/HW1-v3/` folder — adjust for your board/chip):
+
+   ```
+   esptool.py --chip esp32p4 --port COM5 write_flash \
+     0x2000   SBPixel16.ino.bootloader.bin \
+     0x8000   SBPixel16.ino.partitions.bin \
+     0xe000   boot_app0.bin \
+     0x10000  SBPixel16.ino.bin \
+     0x290000 web.littlefs.bin
+   ```
+
+   Drop the last line to leave the existing web UI/`/config.json` alone (e.g. when
+   re-flashing just a firmware update).
+4. Power-cycle or reset the board; it boots straight into the new firmware.
+
+On a board that's already flashed, it's usually easier to update it from the **OTA**
+page in the web UI (or `POST /api/ota/firmware` / `/api/ota/filesystem`) instead of
+reflashing over serial.
 
 **Making a release:** push a tag `v<FW_VERSION>-b<FW_BUILD>` matching `SBPixel16.h`, e.g.
 `v1.0.0-b31`. CI builds everything and publishes the zip with `flash.py`.
@@ -163,11 +197,16 @@ The 4-pin **GPIO** header J19 has two trigger inputs: pin 3 = GPIO22 (input 1), 
 
 - **play a sequence** from the SD card once (`action` 1, `fseq`). It plays over whatever is showing (the SD playlist, E1.31 or DDP; network data is dropped meanwhile), even outside the schedule, then the show carries on. In FSEQ mode the sequence it interrupted starts again from its top. Firing again while it plays starts it over.
 - **run an FPP preset slot** (`action` 2, `slot` 1-255): `POST http://<fppHost>/api/command` with FPP's *Trigger Command Preset Slot* command, which runs the Command Preset with that **Preset Slot** number (FPP: Content Setup > Command Presets).
+- **start a playlist** (`action` 3, `playlist`): plays a named list of sequences from the SD card, once in order or looping forever (per the playlist file's own `repeat`), the same way a single sequence does — over whatever is showing, then the show carries on. The playlist is a JSON file at `/playlists/<name>.json` (upload it via `POST /api/files?path=/playlists/<name>.json`), in the same format [SB Player](https://github.com/computergeek1507/sb_player_esp) uses:
+  ```json
+  { "repeat": true, "entries": ["show1.fseq", "show2.fseq"] }
+  ```
+  `entries` are file names under `/sequences` (not full paths).
 
 ```json
 "triggers": { "fppHost": "192.168.1.50",
-              "inputs": [ { "action": 1, "fseq": "/sequences/door.fseq", "slot": 1 },
-                          { "action": 2, "fseq": "", "slot": 3 } ] }
+              "inputs": [ { "action": 1, "fseq": "/sequences/door.fseq", "slot": 1, "playlist": "" },
+                          { "action": 3, "fseq": "", "slot": 1, "playlist": "halloween.json" } ] }
 ```
 
 `/api/status` reports `inputs` (`[true, false]` = input 1 closed) and `trigger`, the last event, such as "GPIO23: FPP 192.168.1.50 preset slot 3: Preset Triggered".

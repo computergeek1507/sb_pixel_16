@@ -113,6 +113,7 @@
 #define TRIG_NONE         0   // do nothing
 #define TRIG_FSEQ         1   // play an FSEQ file from the SD card once
 #define TRIG_PRESET       2   // tell FPP to run a Command Preset slot
+#define TRIG_PLAYLIST     3   // play a named playlist from the SD card once (or looping, per its own file)
 
 // ── Pixel output limits ───────────────────────────────────────────────────────
 #define MAX_NULL_PIXELS  50    // max null/sacrificial pixels per port
@@ -171,9 +172,10 @@ typedef struct {
     String   rtcType   = "DS3231";                 // DS3231 / PCF8523 / DS1307 / none
     // Trigger inputs (see TRIG1_PIN): what each does, and the FPP to tell.
     struct {
-        uint8_t action = TRIG_NONE;  // TRIG_NONE / TRIG_FSEQ / TRIG_PRESET
-        String  fseq;                // SD path, e.g. "/sequences/door.fseq"
-        uint8_t slot   = 1;          // FPP Command Preset slot, 1-255
+        uint8_t action = TRIG_NONE;  // TRIG_NONE / TRIG_FSEQ / TRIG_PRESET / TRIG_PLAYLIST
+        String  fseq;                // TRIG_FSEQ: SD path, e.g. "/sequences/door.fseq"
+        uint8_t slot   = 1;          // TRIG_PRESET: FPP Command Preset slot, 1-255
+        String  playlist;            // TRIG_PLAYLIST: name under /playlists, e.g. "halloween.json"
     } triggers[TRIG_COUNT];
     String   fppHost   = "";        // FPP's IP or host name (optionally :port)
 

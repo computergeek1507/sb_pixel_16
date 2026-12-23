@@ -11,6 +11,7 @@
 //   /config.json            (applied by loadConfigFromSD() at the next boot, then
 //                            renamed to /config_old.json)
 //   /sequences/<name>.fseq
+//   /playlists/<name>.json  (for a TRIG_PLAYLIST trigger input, see gpio_triggers.h)
 // The data goes to <path>.part first and replaces <path> only when the whole
 // file arrived; loop() swaps it in (closing it first if it's playing) and
 // rescans the sequences, so a new sequence plays without a reboot. Pixel
@@ -52,6 +53,8 @@ static bool filesAllowedPath(const String &p) {
     if (p == "/config.json") return true;
     if (p.startsWith("/sequences/") && p.endsWith(".fseq"))
         return filesSafeName(p.substring(strlen("/sequences/")));
+    if (p.startsWith("/playlists/") && p.endsWith(".json"))
+        return filesSafeName(p.substring(strlen("/playlists/")));
     return false;
 }
 
@@ -111,6 +114,8 @@ void api_files_upload(AsyncWebServerRequest *req, const String &filename,
         }
         if (g_upPath.startsWith("/sequences/") && !SDCard.exists("/sequences"))
             SDCard.mkdir("/sequences");
+        if (g_upPath.startsWith("/playlists/") && !SDCard.exists("/playlists"))
+            SDCard.mkdir("/playlists");
         String part = g_upPath + ".part";
         if (g_upOffset && !SDCard.exists(part)) {  // appending would create it empty
             g_upFailed = true;

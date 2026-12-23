@@ -162,6 +162,7 @@ void configToJSON(String &out) {
         t["action"]    = cfg.triggers[i].action;
         t["fseq"]      = cfg.triggers[i].fseq;
         t["slot"]      = cfg.triggers[i].slot;
+        t["playlist"]  = cfg.triggers[i].playlist;
     }
 
     serializeJson(doc, out);
@@ -227,9 +228,10 @@ bool jsonToConfig(const String &json) {
         int n = 0;
         for (JsonObject t : trg["inputs"].as<JsonArray>()) {
             if (n >= TRIG_COUNT) break;
-            if (t["action"].is<int>())         cfg.triggers[n].action = (uint8_t)min(t["action"].as<int>(), 255);
-            if (t["fseq"].is<const char*>())   cfg.triggers[n].fseq   = t["fseq"].as<String>();
-            if (t["slot"].is<int>())           cfg.triggers[n].slot   = (uint8_t)constrain(t["slot"].as<int>(), 0, 255);
+            if (t["action"].is<int>())         cfg.triggers[n].action   = (uint8_t)min(t["action"].as<int>(), 255);
+            if (t["fseq"].is<const char*>())   cfg.triggers[n].fseq     = t["fseq"].as<String>();
+            if (t["slot"].is<int>())           cfg.triggers[n].slot     = (uint8_t)constrain(t["slot"].as<int>(), 0, 255);
+            if (t["playlist"].is<const char*>()) cfg.triggers[n].playlist = t["playlist"].as<String>();
             n++;
         }
     }
@@ -1028,6 +1030,13 @@ static uint8_t currentShowState() {
 static bool playTriggeredFseq(const String &path) {
     fseq.begin();
     return fseq.playOnce(path);
+}
+
+// A trigger input wants to start a playlist: [count] entries played once in
+// order, or looping forever if [repeat], over whatever is showing.
+static bool playTriggeredPlaylist(const String *paths, int count, bool repeat) {
+    fseq.begin();
+    return fseq.playList(paths, count, repeat);
 }
 
 // While a triggered sequence plays, E1.31 / DDP packets are read and dropped

@@ -69,3 +69,52 @@ jobs:
           name: ${{ env.NAME }}-fabrication
           path: out/**
           if-no-files-found: error
+
+      # --- JLCPCB production files (same layout as hardware/W16_adapter/jlcpcb) ---
+      - name: Install zip
+        run: apt-get update -qq && apt-get install -y -qq zip
+
+      - name: JLC gerbers (zip)
+        run: |
+          mkdir -p out/jlcpcb
+          (cd out/gerbers && zip -r -q "../jlcpcb/GERBER-${NAME}.zip" .)
+
+      - name: JLC BOM (CSV)
+        run: |
+          kicad-cli sch export bom \
+            --exclude-dnp \
+            --fields "Value,Reference,Footprint,LCSC" \
+            --labels "Comment,Designator,Footprint,LCSC" \
+            --group-by "Value,Footprint,LCSC" \
+            --output "out/jlcpcb/BOM-raw.csv" \
+            "$SCH"
+          python3 - "out/jlcpcb/BOM-raw.csv" "out/jlcpcb/BOM-${NAME}.csv" <<'PY'
+          import csv, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          with open(src, newline='') as f:
+              rows = list(csv.reader(f))
+          header, body = rows[0], rows[1:]
+          ref_idx = header.index('Designator')
+          with open(dst, 'w', newline='') as f:
+              w = csv.writer(f)
+              w.writerow(header + ['Quantity'])
+              for row in body:
+                  qty = len([r for r in row[ref_idx].split(',') if r.strip()])
+                  w.writerow(row + [qty])
+          PY
+          rm "out/jlcpcb/BOM-raw.csv"
+
+      - name: JLC CPL (position file)
+        run: |
+          kicad-cli pcb export pos \
+            --format csv --units mm --smd-only --exclude-dnp \
+            --output "out/jlcpcb/CPL-${NAME}.csv" \
+            "$PCB"
+          sed -i '1s/.*/Designator,Val,Package,Mid X,Mid Y,Rotation,Layer/' "out/jlcpcb/CPL-${NAME}.csv"
+
+      - name: Upload JLCPCB production files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}-jlcpcb
+          path: out/jlcpcb/**
+          if-no-files-found: error
