@@ -523,7 +523,7 @@ void updateOLED() {
                          : cfg.playNoTime   ? "No clock: playing"
                                             : "No clock: set time", sizeof(row36));
         }
-        if (g_testMode != 5 && g_testMode != 7) {   // test modes 5/7 use this row
+        if (g_testMode != 5 && g_testMode != 7 && g_testMode != 9) {   // test modes 5/7/9 use this row
             oled.setCursor(0, 36);
             oled.print(row36);
         }
@@ -543,7 +543,7 @@ void updateOLED() {
         else                      strlcpy(row, "Idle", sizeof(row));
         oled.setCursor(0, 27);
         oled.print(row);
-        if (g_testMode != 5 && g_testMode != 7) {
+        if (g_testMode != 5 && g_testMode != 7 && g_testMode != 9) {
             oled.setCursor(0, 36);
             if (fppSync.syncPackets()) { oled.print("From "); oled.print(fppSync.master().toString()); }
             else oled.print("Waiting for FPP");
@@ -570,6 +570,11 @@ void updateOLED() {
         oled.print("Port ");
         oled.print(g_testPort + 1);
         oled.print(g_testPort % 2 == 0 ? " RED" : " BLUE");
+    } else if (g_testMode == 9) {
+        oled.setCursor(0, 36);
+        oled.print("Port ");
+        oled.print(g_testPort + 1);
+        oled.print(g_testPort == 0 ? " BLUE" : " RED");
     } else if (g_testMode == 7) {
         char cbuf[22];
         snprintf(cbuf, sizeof(cbuf), "Port %u #%06lX", g_testSinglePort + 1,
@@ -789,6 +794,8 @@ static const char* testModeName() {
         case 5: return "PORTS";
         case 6: return "WHITE";
         case 7: return "PORT";
+        case 8: return "COUNT";
+        case 9: return "CYCLE1S";
         default: return "OFF";
     }
 }
@@ -900,6 +907,48 @@ void applyTestPattern() {
                 rawBuf[port][px * 3 + 0] = r;
                 rawBuf[port][px * 3 + 1] = 0;
                 rawBuf[port][px * 3 + 2] = b;
+            }
+        }
+        return;
+    }
+
+    // Mode 9: like mode 5, but PORT_CYCLE_FAST_MS per port, and port 1 is
+    // always blue (so it's the one port you can tell apart at a glance)
+    // while every other port cycles through red.
+    if (g_testMode == 9) {
+        uint32_t now = millis();
+        if (now - s_portCycleTimer >= PORT_CYCLE_FAST_MS) {
+            s_portCycleTimer = now;
+            s_portCycle = (s_portCycle + 1) % NUM_PORTS;
+        }
+        g_testPort = s_portCycle;
+        for (int port = 0; port < NUM_PORTS; port++) {
+            uint8_t r = 0, b = 0;
+            if (port == s_portCycle) {
+                if (port == 0) b = 255;   // port 1 → blue
+                else           r = 255;   // every other port → red
+            }
+            int pixN = cfg.ports[port].pixelCount;
+            for (int px = 0; px < pixN; px++) {
+                rawBuf[port][px * 3 + 0] = r;
+                rawBuf[port][px * 3 + 1] = 0;
+                rawBuf[port][px * 3 + 2] = b;
+            }
+        }
+        return;
+    }
+
+    // Mode 8: port N lights its first N pixels white, the rest stay dark -
+    // count the lit pixels on a port to read off its number.
+    if (g_testMode == 8) {
+        for (int port = 0; port < NUM_PORTS; port++) {
+            int pixN = cfg.ports[port].pixelCount;
+            int lit = port + 1;
+            for (int px = 0; px < pixN; px++) {
+                uint8_t v = (px < lit) ? 255 : 0;
+                rawBuf[port][px * 3 + 0] = v;
+                rawBuf[port][px * 3 + 1] = v;
+                rawBuf[port][px * 3 + 2] = v;
             }
         }
         return;
@@ -1128,7 +1177,7 @@ void loop() {
     // and blank the pixels when a test ends so no pattern is left behind.
     static uint8_t s_prevTestMode = 0;
     if (g_testMode != s_prevTestMode) {
-        if (g_testMode == 5) { s_portCycle = 0; s_portCycleTimer = now; }
+        if (g_testMode == 5 || g_testMode == 9) { s_portCycle = 0; s_portCycleTimer = now; }
         if (g_testMode == 0) memset(rawBuf, 0, sizeof(rawBuf));
         s_prevTestMode = g_testMode;
         updateOLED();
