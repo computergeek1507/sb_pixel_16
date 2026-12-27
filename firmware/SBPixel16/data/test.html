@@ -91,12 +91,14 @@ for (const [m, name] of MODES) {
   b.onclick = () => send({ mode: m });
   el('modes').appendChild(b);
 }
-for (let p = 1; p <= 16; p++) {
-  const b = document.createElement('button');
-  b.textContent = p;
-  b.dataset.port = p;
-  b.onclick = () => send({ mode: 7, port: p, color: color() });
-  el('ports').appendChild(b);
+function buildPorts(count) {
+  for (let p = el('ports').children.length + 1; p <= count; p++) {
+    const b = document.createElement('button');
+    b.textContent = p;
+    b.dataset.port = p;
+    b.onclick = () => send({ mode: 7, port: p, color: color() });
+    el('ports').appendChild(b);
+  }
 }
 for (const c of SWATCHES) {
   const s = document.createElement('span');
@@ -116,6 +118,7 @@ el('color').addEventListener('change', colorChanged);
 function poll() {
   fetch('/api/status').then(r => r.json()).then(d => {
     cur = { mode: d.testMode, port: d.testPort };
+    buildPorts(d.ports || 16);
     document.querySelectorAll('#modes button').forEach(b => {
       const m = +b.dataset.mode;
       b.classList.toggle('on', m !== 0 && m === d.testMode);

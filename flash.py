@@ -17,6 +17,7 @@ even if it was last updated over the air.
 
   python flash.py               flash an HW1 board
   python flash.py --hw 2        revised board (ports 12-16 rerouted)
+  python flash.py --hw 3        24-port board (shift registers)
   python flash.py --web         also update the web UI, keeping saved settings
   python flash.py --port COM6   choose the port (Linux: --port /dev/ttyACM0)
 """
@@ -262,7 +263,7 @@ def fetch_config(esptool, serial, baud, work):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hw", type=int, choices=(1, 2), default=1, help="board revision (default 1)")
+    ap.add_argument("--hw", type=int, choices=(1, 2, 3), default=1, help="board revision (default 1)")
     ap.add_argument("--chip-rev", choices=tuple(CHIP_VARIANT),
                     help="chip revision, before v3.0 or not (default: ask the chip)")
     ap.add_argument("--port", help="serial port (default: find the USB adapter)")

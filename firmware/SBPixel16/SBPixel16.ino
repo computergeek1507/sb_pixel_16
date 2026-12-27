@@ -1,11 +1,12 @@
 /*
  * SBPixel16.ino
  *
- * 16-port WS2812 pixel controller for ESP32-P4-EV
+ * 16-port (HW3: 24-port) WS2812 pixel controller for ESP32-P4-EV
  * Input: E1.31 (sACN) or DDP over Ethernet, or FSEQ files on microSD, played
  *        alone or as an FPP MultiSync remote
  * Config: web UI + REST API, stored in LittleFS as /config.json
- * Output: PARLIO parallel DMA — all 16 strips driven simultaneously
+ * Output: PARLIO parallel DMA — all strips driven simultaneously
+ *         (HW3: through shift registers, ports 17-24 differential)
  *
  * Libraries required (install via Arduino Library Manager):
  *   ESPAsyncWebServer  github.com/me-no-dev/ESPAsyncWebServer
@@ -27,7 +28,11 @@
 #include <Adafruit_SSD1306.h>
 
 #include "SBPixel16.h"
+#if HW_VERSION == 3
+#include "shift595_ws2812.h"
+#else
 #include "parlio_ws2812.h"
+#endif
 #include "dmx_output.h"
 #include "fseq_player.h"
 #include "fpp_sync.h"
@@ -93,7 +98,11 @@ static bool          s_ethConnected = false;
 static AsyncWebServer web(HTTP_PORT);
 static NetworkUDP    e131Udp;
 static NetworkUDP    ddpUdp;
+#if HW_VERSION == 3
+static Shift595Ws2812 parlio;
+#else
 static ParlioWs2812  parlio;
+#endif
 static DmxOutput     dmx;
 static FseqPlayer    fseq;
 static NetMenu       netMenu;

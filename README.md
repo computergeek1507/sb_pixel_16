@@ -114,7 +114,11 @@ On first boot with no `/config.json`, the firmware writes sensible defaults
 the revised **HW2** board (pixel ports 12–16 rerouted off the USB pins onto
 GPIO32/33/46/47/48) with `-DHW_VERSION=2`.
 
-**Prebuilt binaries:** every push builds the firmware (HW1/HW2, each for `pre3` and `v3` ESP32-P4 chips) and the KiCad fabrication
+**HW3 (24 ports, proof of concept):** `-DHW_VERSION=3` or `flash.py --hw 3` drives 24 ports through
+three 74AHCT595 shift registers from 5 GPIOs. Ports 17–24 are differential, on two RJ45 jacks. There
+is no PCB yet, see [hardware/HW3_OUTPUTS.md](hardware/HW3_OUTPUTS.md) for the wiring and how to try it.
+
+**Prebuilt binaries:** every push builds the firmware (HW1/HW2/HW3, each for `pre3` and `v3` ESP32-P4 chips) and the KiCad fabrication
 outputs in CI — download them from the repo's **Actions** tab. When flashing over
 serial after an OTA, use `flash.py` (below), or first run `esptool.py erase-region
 0xe000 0x2000`, otherwise the bootloader keeps booting the previous OTA partition.

@@ -71,7 +71,7 @@
 </table>
 <button onclick="save()">Save</button>
 <button class="secondary" onclick="clonePort1()"
-        title="Copy port 1 to ports 2-16, each starting right after the one before">
+        title="Copy port 1 to all the others, each starting right after the one before">
   Clone port 1 to all</button>
 <p style="font-size:0.8em;color:#888;margin-top:0.5em;">
   Pixel count / null pixels / grouping changes take effect after reboot.
@@ -104,7 +104,20 @@ function toggleDmx(on) {
   document.getElementById('dmxFields').style.display = on ? '' : 'none';
 }
 
-fetch('/api/config').then(r => r.json()).then(d => {
+// HW3: ports 17-24 are the four pairs of two RJ45 jacks.
+const RJ45_PINS = ['1/2', '3/6', '5/4', '7/8'];
+function portLabel(i, status) {
+  const first = status.diffPortFirst || 0;
+  if (!first || i + 1 < first) return `${i + 1}`;
+  const n = i + 1 - first;
+  return `${i + 1}<br><small style="color:#888" title="Differential: needs a receiver at the props">` +
+         `RJ45 ${'AB'[n >> 2]} pins ${RJ45_PINS[n & 3]}</small>`;
+}
+
+Promise.all([
+  fetch('/api/config').then(r => r.json()),
+  fetch('/api/status').then(r => r.json()).catch(() => ({})),
+]).then(([d, status]) => {
   cfg = d;
   const dmxOn = !!d.dmxEnabled;
   document.getElementById('dmxEnabled').checked   = dmxOn;
@@ -124,7 +137,7 @@ fetch('/api/config').then(r => r.json()).then(d => {
 
     const tr = document.createElement('tr');
     tr.innerHTML =
-      `<td>${i + 1}</td>` +
+      `<td>${portLabel(i, status)}</td>` +
       `<td><input type="number" id="pc${i}" min="1" max="680" value="${p.pixelCount}"></td>` +
       `<td><input type="number" id="sc${i}" min="1"           value="${p.startChannel}"></td>` +
       `<td><select id="co${i}">${coOpts}</select></td>` +
@@ -135,7 +148,7 @@ fetch('/api/config').then(r => r.json()).then(d => {
   });
 }).catch(() => { document.getElementById('msg').textContent = 'Failed to load config'; });
 
-// Port 1's settings on ports 2-16; each port starts right after the one
+// Port 1's settings on all the others; each port starts right after the one
 // before it (pixels x 3 channels further on).
 function clonePort1() {
   if (!cfg) return;
@@ -165,7 +178,7 @@ function clonePort1() {
 
 function save() {
   if (!cfg) return;
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < cfg.ports.length; i++) {
     cfg.ports[i].pixelCount   = parseInt(document.getElementById(`pc${i}`).value, 10);
     cfg.ports[i].startChannel = parseInt(document.getElementById(`sc${i}`).value, 10);
     cfg.ports[i].colorOrder   = parseInt(document.getElementById(`co${i}`).value, 10);

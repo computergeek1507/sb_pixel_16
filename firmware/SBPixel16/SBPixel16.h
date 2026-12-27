@@ -2,12 +2,25 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      31                     // build number (bump each flashed build)
+#define FW_BUILD      32                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
 
+// Board revision: HW1 = original, HW2 = pixel ports 12-16 rerouted, HW3 = 24
+// ports through shift registers.  Build with -DHW_VERSION=2 or 3, or change
+// the default here.
+#ifndef HW_VERSION
+#define HW_VERSION  1
+#endif
+
+#if HW_VERSION == 3
+#define NUM_PORTS       24
+#define DIFF_PORT_FIRST 17      // ports 17-24 leave as differential pairs on two RJ45s
+#else
 #define NUM_PORTS       16
+#define DIFF_PORT_FIRST 0       // none
+#endif
 #define MAX_PIXELS      340     // max pixels per port; increase if needed (affects FPS)
 #define DATA_TIMEOUT    1000    // ms before clearing pixels on no data
 #define REFRESH         25      // ms between FastLED.show() calls (~40fps target)
@@ -22,6 +35,16 @@
 // Pin assignments taken directly from the board schematic DATA1–DATA16 labels.
 // NOTE: DATA14=GPIO24 (USB DM) and DATA16=GPIO25 (USB DP) — using these for
 // pixel output disables USB on-the-fly; acceptable since USB is not needed here.
+#if HW_VERSION == 3
+// ---- HW3: three 74AHCT595s instead, see hardware/HW3_OUTPUTS.md. On the module
+// pins that were DATA1-DATA6, so a 16-port board can feed a breadboard. ----
+#define PIN_SR_DATA1  19   // ports 1-8
+#define PIN_SR_DATA2  18   // ports 9-16
+#define PIN_SR_DATA3  17   // ports 17-24
+#define PIN_SR_LATCH  16   // RCLK of all three
+#define PIN_SR_CLK    15   // SRCLK of all three, 20 MHz
+#define PIN_SR_OE     14   // OE of all three, low = on
+#else
 #define PIN_P0   19   // DATA1
 #define PIN_P1   18   // DATA2
 #define PIN_P2   17   // DATA3
@@ -36,13 +59,9 @@
 
 // ── Board revision: pixel ports 12-16 (PIN_P11..PIN_P15) differ per HW rev ─────
 // HW1 = original board.  HW2 = revised board that reroutes ports 12-16 (notably
-// 14 & 16 off the USB pins GPIO24/25).  Build HW2 with -DHW_VERSION=2, or change
-// the default below.
-#ifndef HW_VERSION
-#define HW_VERSION  1
-#endif
+// 14 & 16 off the USB pins GPIO24/25).
 
-#if HW_VERSION >= 2
+#if HW_VERSION == 2
   // ---- HW2 (revised board): ports 12-16 remapped off the USB pins ----
   #define PIN_P11  32   // DATA12  (port 12)  was GPIO46
   #define PIN_P12  33   // DATA13  (port 13)  was GPIO47
@@ -57,6 +76,7 @@
   #define PIN_P14  48   // DATA15
   #define PIN_P15  25   // DATA16  (USB DP — dead on HW1)
 #endif
+#endif // HW_VERSION == 3
 
 // ── Ethernet PHY (IP101GRI on Waveshare ESP32-P4-ETH) ─────────────────────────
 #define ETH_PHY_TYPE    ETH_PHY_IP101

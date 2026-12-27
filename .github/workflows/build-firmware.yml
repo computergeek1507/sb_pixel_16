@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        hw: [ 1, 2 ]
+        hw: [ 1, 2, 3 ]
         # ESP32-P4 v3.x chips and earlier ones can't run each other's firmware.
         chip: [ pre3, v3 ]
     env:
@@ -30,6 +30,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Test the HW3 signal
+        if: matrix.hw == 3
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O2 tests/shift595_test.cpp -o /tmp/shift595_test
+          /tmp/shift595_test
 
       - name: Install arduino-cli
         uses: arduino/setup-arduino-cli@v2
@@ -129,7 +135,7 @@ jobs:
           name="SBPixel16-$tag"
           mkdir -p "$name/firmware"
           cp flash.py LICENSE "$name/"
-          for board in HW1-pre3 HW1-v3 HW2-pre3 HW2-v3; do
+          for board in HW1-pre3 HW1-v3 HW2-pre3 HW2-v3 HW3-pre3 HW3-v3; do
             mkdir "$name/firmware/$board"
             for part in bootloader.bin partitions.bin bin; do
               cp "dl/SBPixel16-$board/SBPixel16.ino.$part" "$name/firmware/$board/"

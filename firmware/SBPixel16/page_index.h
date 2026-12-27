@@ -2,7 +2,7 @@
 
 // GET /api/status  — live runtime stats
 void get_status(AsyncWebServerRequest *request) {
-    char buf[1500];
+    char buf[1600];
     // Clock: local time "YYYY-MM-DD HH:MM:SS", or "" when unknown.
     char local[24] = "";
     if (showClock.valid()) {
@@ -38,6 +38,7 @@ void get_status(AsyncWebServerRequest *request) {
         ",\"time\":%lld,\"localTime\":\"%s\",\"timeSource\":\"%s\",\"rtc\":%s"
         ",\"schedule\":%s,\"show\":\"%s\""
         ",\"fppPackets\":%lu,\"fppMaster\":\"%s\",\"fppMissing\":\"%s\""
+        ",\"hw\":%d,\"ports\":%d,\"diffPortFirst\":%d"
         ",\"trigger\":\"%s\",\"inputs\":[%s,%s]}",
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
@@ -72,6 +73,7 @@ void get_status(AsyncWebServerRequest *request) {
         (unsigned long)fppSync.syncPackets(),
         fppSync.syncPackets() ? fppSync.master().toString().c_str() : "",
         g_fppMissing,
+        HW_VERSION, NUM_PORTS, DIFF_PORT_FIRST,
         trigStatusJson,
         digitalRead(TRIG1_PIN) == LOW ? "true" : "false",
         digitalRead(TRIG2_PIN) == LOW ? "true" : "false");
