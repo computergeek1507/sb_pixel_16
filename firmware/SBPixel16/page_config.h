@@ -4,10 +4,27 @@
 void configToJSON(String &out);
 bool jsonToConfig(const String &json);
 void saveConfig();
+void wifiClearTries();   // HW3
 
 // ── Validation ────────────────────────────────────────────────────────────────
 
+#if HW_VERSION == 3
+static bool validateWifi(const AppConfig &c, String &err) {
+    if (c.wifiMode == WIFI_NET_OFF) return true;
+    if (c.wifiMode > WIFI_NET_AP) { err = "Wi-Fi mode must be 0 (off), 1 (join) or 2 (own network)"; return false; }
+    if (c.wifiSsid.length() > 32) { err = "Wi-Fi name must be 32 characters or less"; return false; }
+    size_t n = c.wifiPass.length();
+    if (n > 63 || (n > 0 && n < 8)) { err = "Wi-Fi password must be 8-63 characters"; return false; }
+    if (c.wifiMode == WIFI_NET_JOIN && c.wifiSsid.isEmpty()) { err = "Wi-Fi needs the network's name"; return false; }
+    if (c.wifiMode == WIFI_NET_AP && n == 0) { err = "the board's own Wi-Fi network needs a password"; return false; }
+    return true;
+}
+#endif
+
 static bool validateConfig(const AppConfig &c, String &err) {
+#if HW_VERSION == 3
+    if (!validateWifi(c, err)) return false;
+#endif
     if (c.protocol > PROTO_FPP) {
         err = "protocol invalid (0=E1.31, 1=DDP, 2=FSEQ, 3=FPP remote)"; return false;
     }
@@ -104,6 +121,10 @@ void api_config_post(AsyncWebServerRequest *request, uint8_t *data, size_t len,
     }
 
     saveConfig();
+#if HW_VERSION == 3
+    if (cfg.wifiMode != newCfg.wifiMode || cfg.wifiSsid != newCfg.wifiSsid || cfg.wifiPass != newCfg.wifiPass)
+        wifiClearTries();
+#endif
     // Time zone / NTP server may have changed: loop() re-applies them.
     if (cfg.tz != newCfg.tz || cfg.ntpServer != newCfg.ntpServer) g_clockReconfig = true;
     request->send(200, "application/json", "{\"ok\":true}");
@@ -131,6 +152,9 @@ void api_time_post(AsyncWebServerRequest *request) {
 
 void api_reboot(AsyncWebServerRequest *request) {
     request->send(200, "application/json", "{\"ok\":true}");
+#if HW_VERSION == 3
+    wifiClearTries();
+#endif
     delay(200);
     ESP.restart();
 }

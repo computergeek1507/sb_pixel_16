@@ -2,7 +2,7 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      32                     // build number (bump each flashed build)
+#define FW_BUILD      33                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
@@ -157,6 +157,11 @@
 #define PROTO_FSEQ  2   // play FSEQ files from microSD in an endless loop
 #define PROTO_FPP   3   // FPP remote: play FSEQ files from microSD in sync with an FPP player
 
+// ── Wi-Fi (HW3 only, see wifi_net.h) ─────────────────────────────────────────
+#define WIFI_NET_OFF   0
+#define WIFI_NET_JOIN  1   // join an existing network
+#define WIFI_NET_AP    2   // make our own
+
 // ── Config structs ────────────────────────────────────────────────────────────
 
 typedef struct {
@@ -173,6 +178,10 @@ typedef struct {
     String   ip        = "192.168.1.200";
     String   subnet    = "255.255.255.0";
     String   gateway   = "192.168.1.1";
+    // Wi-Fi, HW3 only. The password is kept in NVS, never in config.json.
+    uint8_t  wifiMode  = WIFI_NET_OFF;
+    String   wifiSsid;                  // own network: "" = the board's name
+    String   wifiPass;
     uint8_t  protocol  = PROTO_E131;
     uint16_t uniStart  = 1;
     uint16_t uniSize   = 510;

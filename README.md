@@ -89,7 +89,8 @@ Install via the Arduino Library Manager:
 1. Install the ESP32 board package (Arduino-ESP32 **3.x**) and select an **ESP32-P4** board.
 2. **Enable PSRAM** (Tools → PSRAM → *Enabled* = `-DBOARD_HAS_PSRAM`). The module has
    PSRAM but the board default is *Disabled*, which leaves it uninitialized.
-3. Set the partition scheme to **Default 4MB with SPIFFS**.
+3. Set the partition scheme to **Default 4MB with SPIFFS** (HW3: Flash Size **8MB** and
+   **8M with spiffs**, because the Wi-Fi code needs the room).
 4. Open `firmware/SBPixel16/SBPixel16.ino`, compile, and upload.
 5. Upload the web UI: flash the LittleFS filesystem image — a prebuilt
    `SBPixel16.littlefs.bin` is provided, or re-flash it over the air from the web UI.
@@ -116,7 +117,21 @@ GPIO32/33/46/47/48) with `-DHW_VERSION=2`.
 
 **HW3 (24 ports, proof of concept):** `-DHW_VERSION=3` or `flash.py --hw 3` drives 24 ports through
 three 74AHCT595 shift registers from 6 GPIOs. Ports 17–24 are differential, on two RJ45 jacks. It is
-made for the Waveshare ESP32-P4-NANO. There is no PCB yet, see [hardware/HW3_OUTPUTS.md](hardware/HW3_OUTPUTS.md) for the wiring and how to try it.
+made for the Waveshare ESP32-P4-NANO. The schematic is in [hardware/HW3](hardware/HW3) ([PDF](hardware/HW3/SB_Pixel_24.pdf)), there is no PCB yet. See [hardware/HW3_OUTPUTS.md](hardware/HW3_OUTPUTS.md) for the wiring and how to try it.
+
+**HW3 Wi-Fi:** the NANO's Wi-Fi chip can join a network, or make its own (then open
+`http://192.168.4.1`). Off by default; set it up on the **Network** page and reboot.
+
+- With the cable plugged in, Ethernet is preferred. Don't connect both to the same network.
+- For pixel data Ethernet is the better choice: Wi-Fi drops and delays packets. Web pages, FPP
+  remote mode and FSEQ playback from SD need far less.
+- The password is kept outside `config.json`, so exports and `/config.json` don't show it. A
+  `config.json` on the SD card can set it: `"wifi":{"mode":1,"ssid":"…","password":"…"}`
+  (mode 0 off, 1 join, 2 own network). The card keeps that file as `config_old.json`.
+- If the Wi-Fi chip doesn't answer, the board restarts up to twice, then runs without Wi-Fi until
+  the next power cycle.
+- The Network page shows the Wi-Fi chip's own firmware version. If it differs from the expected
+  one and Wi-Fi misbehaves, update the chip with the core's *ESP_HostedOTA* example.
 
 **Prebuilt binaries:** every push builds the firmware (HW1/HW2/HW3, each for `pre3` and `v3` ESP32-P4 chips) and the KiCad fabrication
 outputs in CI — download them from the repo's **Actions** tab. When flashing over
@@ -134,7 +149,7 @@ for manual control. Each release zip / `Actions` artifact has, per board + chip 
 | `SBPixel16.ino.partitions.bin` | partition table | `0x8000` |
 | `boot_app0.bin` | tells the bootloader which OTA slot to boot | `0xe000` |
 | `SBPixel16.ino.bin` | the app | `0x10000` |
-| `web.littlefs.bin` (release zip) / `SBPixel16.littlefs.bin` (repo) | web UI filesystem (LittleFS) | `0x290000` |
+| `web.littlefs.bin` (release zip) / `SBPixel16.littlefs.bin` (repo) | web UI filesystem (LittleFS) | `0x290000` (HW3: `0x670000`) |
 
 1. Install [esptool](https://docs.espressif.com/projects/esptool/en/latest/esp32/): `pip install esptool`.
 2. Connect the board over USB and note its serial port (e.g. `COM5` on Windows, `/dev/ttyUSB0` on Linux). Most ESP32-P4 boards auto-reset into the bootloader; if flashing doesn't start, hold **BOOT**, tap **RESET**, then release **BOOT**.
@@ -167,6 +182,7 @@ reflashing over serial.
 | GET | `/api/status` | Runtime stats (FPS, packet counts, voltages, SD/FSEQ status, `uptime` in seconds since boot) |
 | GET | `/api/config` | Current configuration as JSON |
 | POST | `/api/config` | Update configuration |
+| GET | `/api/wifi` | HW3: Wi-Fi state, address, signal and chip firmware version |
 | POST | `/api/reboot` | Reboot the controller |
 | POST | `/api/ota/firmware` | Upload a firmware image |
 | POST | `/api/ota/filesystem` | Upload a filesystem (web UI) image |

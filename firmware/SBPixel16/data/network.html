@@ -11,7 +11,7 @@
   .card { background: #16213e; border-radius: 8px; padding: 1.5em;
           margin-top: 1.5em; max-width: 440px; }
   label { display: block; margin-bottom: 0.3em; color: #aaa; font-size: 0.9em; }
-  input[type=text], input[type=number] {
+  input[type=text], input[type=number], input[type=password] {
     width: 100%; box-sizing: border-box;
     background: #0f3460; color: #e0e0e0;
     border: 1px solid #e94560; border-radius: 4px;
@@ -89,10 +89,27 @@
     </div>
   </fieldset>
 
+  <fieldset id="wifi" style="display:none">
+    <legend>Wi-Fi</legend>
+    <div class="radio-row">
+      <label><input type="radio" name="wmode" value="0" id="w_off"> Off</label>
+      <label><input type="radio" name="wmode" value="1" id="w_join"> Join a network</label>
+      <label><input type="radio" name="wmode" value="2" id="w_ap"> Own network</label>
+    </div>
+    <div id="wfields">
+      <label for="wssid">Network name</label>
+      <input type="text" id="wssid" maxlength="32" autocomplete="off">
+      <label for="wpass">Password</label>
+      <input type="password" id="wpass" maxlength="63" autocomplete="new-password">
+      <p id="wnote" style="font-size:0.85em;color:#888;margin:0 0 0.5em;"></p>
+    </div>
+    <div id="wstate" style="font-size:0.9em"></div>
+  </fieldset>
+
   <button onclick="save()">Save &amp; Apply</button>
   <div id="msg"></div>
   <p style="font-size:0.85em;color:#888;margin-top:1em;">
-    IP changes take effect after reboot.
+    IP<span id="wtoo"></span> changes take effect after reboot.
     <a href="#" onclick="reboot();return false;" style="color:#e94560;">Reboot now</a>
   </p>
 </div>
@@ -101,8 +118,8 @@
   <fieldset>
     <legend>Backup / Restore Config</legend>
     <p style="font-size:0.85em;color:#888;margin:0 0 0.8em;">
-      Exports/imports the full configuration — network, protocol, all 16 ports,
-      and DMX settings.
+      Exports/imports the full configuration — network, protocol, all ports,
+      and DMX settings.<span id="wexport" style="display:none"> The Wi-Fi password is left out.</span>
     </p>
     <div class="row" style="align-items:center;gap:1em;margin-bottom:0.8em;">
       <button type="button" onclick="exportConfig()">Export Config</button>
@@ -136,10 +153,62 @@ fetch('/api/config').then(r => r.json()).then(d => {
   document.querySelector(`input[name=proto][value="${d.protocol}"]`).checked = true;
   toggleDhcp(dhcp);
   refreshProtoUI();
+  showWifi();
 });
 
 document.querySelectorAll('input[name=proto]').forEach(r =>
   r.addEventListener('change', refreshProtoUI));
+
+// ── Wi-Fi: only boards whose config has it (HW3) ──
+let boardName = 'the board\'s name', wifiTimer = 0;
+function showWifi() {
+  if (!cfg.wifi) return;
+  document.getElementById('wifi').style.display = '';
+  document.getElementById('wexport').style.display = '';
+  document.getElementById('wtoo').textContent = ' and Wi-Fi';
+  document.querySelector(`input[name=wmode][value="${cfg.wifi.mode}"]`).checked = true;
+  document.getElementById('wssid').value = cfg.wifi.ssid;
+  document.getElementById('wpass').value = '';
+  refreshWifiUI();
+  if (!wifiTimer) { pollWifi(); wifiTimer = setInterval(pollWifi, 5000); }
+}
+function wifiMode() {
+  return parseInt(document.querySelector('input[name=wmode]:checked').value, 10);
+}
+function refreshWifiUI() {
+  const m = wifiMode(), pass = document.getElementById('wpass'), ssid = document.getElementById('wssid');
+  document.getElementById('wfields').style.display = m ? '' : 'none';
+  ssid.placeholder = m === 2 ? boardName : '';
+  pass.placeholder = cfg.wifi.passwordSet && ssid.value.trim() === cfg.wifi.ssid
+    ? 'Saved. Leave empty to keep it' : m === 2 ? 'At least 8 characters' : '';
+  document.getElementById('wnote').textContent = m === 2
+    ? 'Connect your phone or player to this network, then open http://192.168.4.1'
+    : 'The address comes from the router (DHCP). For pixel data use Ethernet if you can, ' +
+      'and don\'t connect both to the same network.';
+}
+document.querySelectorAll('input[name=wmode]').forEach(r => r.addEventListener('change', refreshWifiUI));
+document.getElementById('wssid').addEventListener('input', refreshWifiUI);
+
+function pollWifi() {
+  fetch('/api/wifi').then(r => r.json()).then(w => {
+    let t = '', cls = '';
+    if (w.state === 'up') {
+      t = (w.ap ? `Running "${w.ssid}"` : `Connected to "${w.ssid}"`) + `, ${w.ip}`;
+      if (w.rssi) t += `, signal ${w.rssi} dBm`;
+      t += '.'; cls = 'ok';
+    } else if (w.state === 'starting')   t = 'Starting…';
+    else if (w.state === 'connecting')   t = `Connecting to "${w.ssid}"…`;
+    else if (w.state === 'nochip')     { t = 'The Wi-Fi chip doesn\'t answer. Unplug the board and plug it in again.'; cls = 'err'; }
+    else                                 t = cfg.wifi.mode ? 'Starts after a reboot.' : '';
+    if (w.hostVersion && w.chipVersion !== w.hostVersion)
+      t += ` Wi-Fi chip firmware ${w.chipVersion || 'unknown'}, this build expects ${w.hostVersion}.`;
+    const el = document.getElementById('wstate');
+    el.textContent = t; el.className = cls;
+  }).catch(() => {});
+}
+fetch('/api/status').then(r => r.json()).then(d => {
+  if (d.name) { boardName = d.name; if (cfg && cfg.wifi) refreshWifiUI(); }
+}).catch(() => {});
 
 function toggleDhcp(on) {
   document.getElementById('staticFields').style.display = on ? 'none' : '';
@@ -165,13 +234,27 @@ function save() {
   cfg.universeStart   = parseInt(document.getElementById('ustart').value, 10);
   cfg.universeSize    = parseInt(document.getElementById('usize').value, 10);
 
+  // Sent from a copy, so a rejected save doesn't change what the page knows.
+  const body = Object.assign({}, cfg);
+  if (cfg.wifi) {
+    const ssid = document.getElementById('wssid').value.trim();
+    const pass = document.getElementById('wpass').value;
+    body.wifi = { mode: wifiMode(), ssid };
+    // Empty: keep the saved one, unless it's a different network now.
+    if (pass || ssid !== cfg.wifi.ssid) body.wifi.password = pass;
+    if (!body.wifi.mode) delete body.wifi.password;
+  }
+
   fetch('/api/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(cfg)
+    body: JSON.stringify(body)
   }).then(r => r.json()).then(d => {
     const el = document.getElementById('msg');
-    if (d.ok) { el.textContent = 'Saved.'; el.className = 'ok'; }
+    if (d.ok) {
+      el.textContent = 'Saved.'; el.className = 'ok';
+      if (cfg.wifi) fetch('/api/config').then(r => r.json()).then(n => { cfg = n; showWifi(); });
+    }
     else       { el.textContent = 'Error: ' + (d.error || 'unknown'); el.className = 'err'; }
   }).catch(() => {
     const el = document.getElementById('msg');
@@ -250,6 +333,7 @@ function importConfig() {
       document.querySelector(`input[name=proto][value="${nd.protocol}"]`).checked = true;
       toggleDhcp(dhcp);
       refreshProtoUI();
+      showWifi();
     });
   }).catch(() => {
     const el = document.getElementById('msg');

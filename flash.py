@@ -35,10 +35,13 @@ CORE_VERSION = "3.3.13"     # same as .github/workflows/build-firmware.yml
 FQBN = "esp32:esp32:esp32p4:PSRAM=enabled"
 # ESP32-P4 v3.x silicon can't run firmware built for earlier chips, or vice versa.
 CHIP_VARIANT = {"pre3": "prev3", "v3": "postv3"}
-FS_OFFSET = "0x290000"      # "spiffs" in the default 4MB partition table
-FS_SIZE = "0x160000"
+# Flash layout per board revision: Arduino board options, flash size, and where
+# "spiffs" (the web UI and settings) sits. HW3 has Wi-Fi, which doesn't fit the 4MB one.
+LAYOUT_4MB = ("", "4MB", "0x290000", "0x160000")
+LAYOUT_8MB = (",FlashSize=8M,PartitionScheme=default_8MB", "8MB", "0x670000", "0x180000")
+LAYOUT = {1: LAYOUT_4MB, 2: LAYOUT_4MB, 3: LAYOUT_8MB}
 RELEASE_DEPS = ["esptool==5.7.0", "littlefs-python==0.19.2"]
-FS_ARGS = ["-b", "4096", "-p", "256", "-s", FS_SIZE]
+FS_ARGS = ["-b", "4096", "-p", "256", "-s"]     # then the size
 USB_VIDS = {0x1A86, 0x10C4, 0x0403, 0x303A}  # CH34x, CP210x, FTDI, Espressif
 
 WINDOWS = os.name == "nt"
@@ -191,7 +194,7 @@ def open_image(path):
     return fs
 
 
-def unpack_config(image, work):
+def unpack_config(image, work, fs_size):
     """Return (config.json or None, whether the image holds the web UI)."""
     if RELEASE:
         from littlefs import LittleFSError
@@ -210,13 +213,13 @@ def unpack_config(image, work):
     # mklittlefs needs forward slashes to create the folder, and exits 0 even
     # on a corrupt image, so check for the files themselves.
     mklfs = find_tool(f"tools/mklittlefs/*/mklittlefs{EXE}")
-    subprocess.run([str(c) for c in [mklfs, "-u", old.as_posix(), *FS_ARGS, image]],
+    subprocess.run([str(c) for c in [mklfs, "-u", old.as_posix(), *FS_ARGS, fs_size, image]],
                    stdout=subprocess.DEVNULL)
     config = old / "config.json"
     return config.read_bytes() if config.exists() else None, (old / "index.html").exists()
 
 
-def make_web_image(config, work, image):
+def make_web_image(config, work, image, fs_size):
     """Build the web UI image, with the saved settings in it if there are any."""
     if RELEASE:
         # Add to the image from the release, so its on-disk format stays as built.
@@ -232,20 +235,20 @@ def make_web_image(config, work, image):
     shutil.copytree(SKETCH / "data", stage)
     if config:
         (stage / "config.json").write_bytes(config)
-    run([find_tool(f"tools/mklittlefs/*/mklittlefs{EXE}"), "-c", stage, *FS_ARGS, image])
+    run([find_tool(f"tools/mklittlefs/*/mklittlefs{EXE}"), "-c", stage, *FS_ARGS, fs_size, image])
 
 
-def fetch_config(esptool, serial, baud, work):
+def fetch_config(esptool, serial, baud, work, fs_offset, fs_size):
     """Read the saved settings back from the controller; None if there are none."""
     say("Reading the saved settings from the controller...")
     old_bin = work / "old.littlefs.bin"
-    run_esptool(esptool, serial, baud, ["read-flash", FS_OFFSET, FS_SIZE, old_bin])
+    run_esptool(esptool, serial, baud, ["read-flash", fs_offset, fs_size, old_bin])
 
     # A never-used partition is all 0xFF, including the two superblocks.
     if not old_bin.read_bytes()[:8192].strip(b"\xff"):
         say("The filesystem is blank: no settings to keep.")
         return None
-    config, has_web = unpack_config(old_bin, work)
+    config, has_web = unpack_config(old_bin, work, fs_size)
     if config is None and has_web:
         say("The controller has a web UI but no saved settings: nothing to keep.")
         return None
@@ -281,6 +284,7 @@ def main():
     if args.reset_config and not args.web:
         ap.error("--reset-config needs --web")
 
+    fqbn_opts, flash_size, fs_offset, fs_size = LAYOUT[args.hw]
     if RELEASE:
         enter_venv()
         esptool = [sys.executable, "-m", "esptool"]
@@ -304,7 +308,7 @@ def main():
     if not RELEASE and not args.skip_build:
         say(f"Building for HW{args.hw}, chip {chip}...")
         run([find_arduino_cli(), "compile", "--fqbn",
-             f"{FQBN},ChipVariant={CHIP_VARIANT[chip]}", "--build-path", out,
+             f"{FQBN},ChipVariant={CHIP_VARIANT[chip]}{fqbn_opts}", "--build-path", out,
              "--build-property", f"compiler.cpp.extra_flags=-DHW_VERSION={args.hw}",
              *cli_config(), SKETCH])
 
@@ -330,11 +334,11 @@ def main():
         elif args.dry_run:
             say("Dry run: the saved settings would be read from the controller and kept.")
         else:
-            config = fetch_config(esptool, serial, baud, work)
-        make_web_image(config, work, fs_bin)
-        images.append((FS_OFFSET, fs_bin))
+            config = fetch_config(esptool, serial, baud, work, fs_offset, fs_size)
+        make_web_image(config, work, fs_bin, fs_size)
+        images.append((fs_offset, fs_bin))
 
-    cmd = ["write-flash", "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", "4MB"]
+    cmd = ["write-flash", "--flash-mode", "dio", "--flash-freq", "80m", "--flash-size", flash_size]
     for offset, f in images:
         cmd += [offset, f]
 

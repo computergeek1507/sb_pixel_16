@@ -2,7 +2,7 @@
  * SBPixel16.ino
  *
  * 16-port (HW3: 24-port) WS2812 pixel controller for ESP32-P4-EV
- * Input: E1.31 (sACN) or DDP over Ethernet, or FSEQ files on microSD, played
+ * Input: E1.31 (sACN) or DDP over Ethernet (HW3: or Wi-Fi), or FSEQ files on microSD, played
  *        alone or as an FPP MultiSync remote
  * Config: web UI + REST API, stored in LittleFS as /config.json
  * Output: PARLIO parallel DMA — all strips driven simultaneously
@@ -48,6 +48,11 @@ static FppSync fppSync;                 // FPP MultiSync discovery + remote mode
 #include "page_play.h"
 #include "sb_discovery.h"
 #include "gpio_triggers.h"
+#if HW_VERSION == 3
+#include "wifi_net.h"
+WifiNet wifiNet;
+void wifiClearTries() { WifiNet::clearTries(); }
+#endif
 
 // ── Globals ───────────────────────────────────────────────────────────────────
 
@@ -133,6 +138,13 @@ void configToJSON(String &out) {
     net["subnet"]    = cfg.subnet;
     net["gateway"]   = cfg.gateway;
 
+#if HW_VERSION == 3
+    JsonObject wf    = doc["wifi"].to<JsonObject>();
+    wf["mode"]       = cfg.wifiMode;
+    wf["ssid"]       = cfg.wifiSsid;
+    wf["passwordSet"] = !cfg.wifiPass.isEmpty();   // the password itself never leaves
+#endif
+
     doc["protocol"]      = cfg.protocol;
     doc["universeStart"] = cfg.uniStart;
     doc["universeSize"]  = cfg.uniSize;
@@ -189,6 +201,15 @@ bool jsonToConfig(const String &json) {
         if (net["subnet"].is<const char*>())  cfg.subnet  = net["subnet"].as<String>();
         if (net["gateway"].is<const char*>()) cfg.gateway = net["gateway"].as<String>();
     }
+
+#if HW_VERSION == 3
+    JsonObject wf = doc["wifi"];
+    if (!wf.isNull()) {
+        if (wf["mode"].is<int>())             cfg.wifiMode = (uint8_t)constrain(wf["mode"].as<int>(), 0, 255);
+        if (wf["ssid"].is<const char*>())     cfg.wifiSsid = wf["ssid"].as<String>();
+        if (wf["password"].is<const char*>()) cfg.wifiPass = wf["password"].as<String>();
+    }
+#endif
 
     if (doc["protocol"].is<int>())      cfg.protocol = doc["protocol"].as<uint8_t>();
     if (doc["universeStart"].is<int>()) cfg.uniStart = doc["universeStart"].as<uint16_t>();
@@ -251,6 +272,7 @@ bool jsonToConfig(const String &json) {
 
 void defaultConfig() {
     cfg.dhcp     = true;
+    cfg.wifiMode = WIFI_NET_OFF;
     cfg.ip       = "192.168.1.200";
     cfg.subnet   = "255.255.255.0";
     cfg.gateway  = "192.168.1.1";
@@ -273,6 +295,9 @@ void saveConfig() {
     File f = LittleFS.open(CONFIG_FILE, "w");
     if (f) { f.print(json); f.close(); }
     else    Serial.println("saveConfig: open failed");
+#if HW_VERSION == 3
+    WifiNet::savePassword(cfg.wifiPass);
+#endif
 }
 
 // True when LittleFS had no usable settings at boot, or only the factory
@@ -285,6 +310,9 @@ void loadConfig() {
     defaultConfig();
     String defaults;
     configToJSON(defaults);
+#if HW_VERSION == 3
+    cfg.wifiPass = WifiNet::loadPassword();
+#endif
     if (!LittleFS.exists(CONFIG_FILE)) {
         s_cfgMissing = true;
         Serial.println("No config — writing defaults");
@@ -300,7 +328,17 @@ void loadConfig() {
         Serial.println("Config parse failed — using defaults");
         s_cfgMissing = true;
         defaultConfig();
-    } else if (!validateConfig(cfg, err)) {
+        return;
+    }
+#if HW_VERSION == 3
+    // E.g. the password is gone because the flash was erased: that costs the
+    // Wi-Fi setup, not every other setting.
+    if (!validateWifi(cfg, err)) {
+        Serial.printf("Wi-Fi settings invalid (%s): off\n", err.c_str());
+        cfg.wifiMode = WIFI_NET_OFF;
+    }
+#endif
+    if (!validateConfig(cfg, err)) {
         // Out-of-range values (e.g. pixelCount > MAX_PIXELS) would overrun the
         // per-port buffers, so never run with them.
         Serial.printf("Config invalid (%s) — using defaults\n", err.c_str());
@@ -394,7 +432,48 @@ void loadConfigFromSD() {
 
 // ── Ethernet ──────────────────────────────────────────────────────────────────
 
+// Ethernet is preferred; Wi-Fi (HW3) does the same job when it's the only one up.
+static bool netUp() {
+#if HW_VERSION == 3
+    return s_ethConnected || wifiNet.up();
+#else
+    return s_ethConnected;
+#endif
+}
+static IPAddress netIP() {
+#if HW_VERSION == 3
+    if (!s_ethConnected && wifiNet.up()) return wifiNet.ip();
+#endif
+    return ETH.localIP();
+}
+
+// An interface came up. [first]: nothing was up before, so start listening.
+// The sockets listen on every interface, so a second one only needs its
+// multicast group joined.
+static void networkStarted(bool first) {
+    if (first) {
+        e131Udp.begin(E131_UDP_PORT);
+        ddpUdp.begin(DDP_UDP_PORT);
+        Serial.println("UDP listeners started");
+    }
+    fppSync.networkUp();
+    if (first) {
+        discovery.begin("sbpixel16", g_hostname, g_macStr, FW_VERSION, FW_BUILD);
+        showClock.startNtp(cfg.ntpServer, cfg.tz);
+    }
+}
+
 void ethEvent(arduino_event_id_t event) {
+#if HW_VERSION == 3
+    bool wasUp = netUp();
+    if (wifiNet.onEvent(event)) {
+        Serial.print("[WiFi] IP = "); Serial.println(wifiNet.ip());
+        networkStarted(!wasUp);
+        updateOLED();
+    }
+#else
+    const bool wasUp = false;
+#endif
     switch (event) {
     case ARDUINO_EVENT_ETH_START:
         Serial.println("ETH: started");
@@ -413,12 +492,7 @@ void ethEvent(arduino_event_id_t event) {
     case ARDUINO_EVENT_ETH_GOT_IP:
         Serial.print("ETH: IP = "); Serial.println(ETH.localIP());
         s_ethConnected = true;
-        e131Udp.begin(E131_UDP_PORT);
-        ddpUdp.begin(DDP_UDP_PORT);
-        Serial.println("UDP listeners started");
-        fppSync.networkUp();
-        discovery.begin("sbpixel16", g_hostname, g_macStr, FW_VERSION, FW_BUILD);
-        showClock.startNtp(cfg.ntpServer, cfg.tz);
+        networkStarted(!wasUp);
         updateOLED();
         break;
     case ARDUINO_EVENT_ETH_DISCONNECTED:
@@ -449,6 +523,9 @@ void setupEthernet() {
 
     ETH.begin(ETH_PHY_TYPE, ETH_PHY_ADDR, ETH_PHY_MDC, ETH_PHY_MDIO,
               ETH_PHY_POWER, ETH_CLK_MODE);
+#if HW_VERSION == 3
+    ETH.setRoutePrio(150);     // above Wi-Fi's 100: with both up, use the cable
+#endif
 }
 
 // ── OLED ──────────────────────────────────────────────────────────────────────
@@ -482,6 +559,11 @@ void updateOLED() {
     oled.setCursor(0, 9);
     if (s_ethConnected) {
         oled.print(ETH.localIP().toString());
+#if HW_VERSION == 3
+    } else if (wifiNet.up()) {
+        oled.print("WiFi ");
+        oled.print(wifiNet.ip().toString());
+#endif
     } else {
         oled.print(cfg.dhcp ? "DHCP: waiting..." : "No link");
     }
@@ -1021,6 +1103,9 @@ void setupWebServer() {
         api_config_post);
 
     web.on("/api/reboot", HTTP_POST, api_reboot);
+#if HW_VERSION == 3
+    web.on("/api/wifi", HTTP_GET, api_wifi_get);
+#endif
 
     web.on("/api/ota/firmware",   HTTP_POST, api_ota_complete, api_ota_firmware_upload);
     web.on("/api/ota/filesystem", HTTP_POST, api_ota_complete, api_ota_filesystem_upload);
@@ -1075,6 +1160,9 @@ void setup() {
     showClock.begin(cfg.rtcType, cfg.tz);  // RTC shares the OLED's I2C bus
     powerUpTest();
     setupEthernet();
+#if HW_VERSION == 3
+    wifiNet.begin(cfg, g_hostname);    // in the background; after Ethernet, which sets the name
+#endif
     setupWebServer();
 
     Serial.println("Setup complete");
@@ -1112,7 +1200,7 @@ static void stopTriggeredFseq() {
 // While a triggered sequence plays, E1.31 / DDP packets are read and dropped
 // so they neither draw over it nor pile up in the socket.
 static void dropInput() {
-    if (!s_ethConnected) return;
+    if (!netUp()) return;
     for (int i = 0; i < 64 && e131Udp.parsePacket() > 0; i++) e131Udp.clear();
     for (int i = 0; i < 64 && ddpUdp.parsePacket() > 0; i++) ddpUdp.clear();
 }
@@ -1152,7 +1240,7 @@ void loop() {
         return;
     }
 
-    if (s_ethConnected) discovery.poll();
+    if (netUp()) discovery.poll();
 
     // Into or out of FPP remote mode: close what was playing and go dark.
     static uint8_t s_prevProtocol = cfg.protocol;
@@ -1166,7 +1254,7 @@ void loop() {
         s_prevProtocol = cfg.protocol;
     }
     // FPP discovery (every mode) and sync packets (remote mode).
-    if (s_ethConnected && fppSync.poll(fseq, cfg, ETH.localIP(), g_hostname) &&
+    if (netUp() && fppSync.poll(fseq, cfg, netIP(), g_hostname) &&
         g_testMode == 0 && !fseq.oneShot()) {
         memset(rawBuf, 0, sizeof(rawBuf));
         memset(dmxBuf, 0, sizeof(dmxBuf));
@@ -1175,7 +1263,7 @@ void loop() {
     if (g_clockReconfig) {             // time zone / NTP server changed
         g_clockReconfig = false;
         showClock.setTimeZone(cfg.tz);
-        if (s_ethConnected) showClock.startNtp(cfg.ntpServer, cfg.tz);
+        if (netUp()) showClock.startNtp(cfg.ntpServer, cfg.tz);
     }
     checkButtons();
     checkTriggers();
@@ -1229,7 +1317,7 @@ void loop() {
                 memset(dmxBuf, 0, sizeof(dmxBuf));
             }
             s_remoteLit = lit;
-        } else if (s_ethConnected) {
+        } else if (netUp()) {
             if (cfg.protocol == PROTO_E131) parseE131();
             else                            parseDDP();
         }

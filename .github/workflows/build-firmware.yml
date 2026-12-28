@@ -80,7 +80,7 @@ jobs:
       - name: Compile
         run: |
           arduino-cli compile \
-            --fqbn "esp32:esp32:esp32p4:PSRAM=enabled,ChipVariant=${{ matrix.chip == 'v3' && 'postv3' || 'prev3' }}" \
+            --fqbn "esp32:esp32:esp32p4:PSRAM=enabled,ChipVariant=${{ matrix.chip == 'v3' && 'postv3' || 'prev3' }}${{ matrix.hw == 3 && ',FlashSize=8M,PartitionScheme=default_8MB' || '' }}" \
             --build-property "compiler.cpp.extra_flags=-DHW_VERSION=${{ matrix.hw }}" \
             --output-dir "build/$BOARD" \
             --warnings default \
@@ -90,7 +90,7 @@ jobs:
         run: |
           esp=~/.arduino15/packages/esp32
           $esp/tools/mklittlefs/*/mklittlefs -c firmware/SBPixel16/data \
-            -b 4096 -p 256 -s 0x160000 "build/$BOARD/web.littlefs.bin"
+            -b 4096 -p 256 -s ${{ matrix.hw == 3 && '0x180000' || '0x160000' }} "build/$BOARD/web.littlefs.bin"
           cp $esp/hardware/esp32/3.3.13/tools/partitions/boot_app0.bin "build/$BOARD/"
 
       - name: Upload firmware artifacts
@@ -148,7 +148,7 @@ jobs:
       - name: Test the packaged script
         run: |
           mkdir test && cd test && unzip -q "../$NAME.zip" && cd "$NAME"
-          for hw in 1 2; do for chip in pre3 v3; do
+          for hw in 1 2 3; do for chip in pre3 v3; do
             python3 flash.py --hw $hw --chip-rev $chip --port /dev/ttyNONE --web --dry-run
           done; done
 
