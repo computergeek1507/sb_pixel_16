@@ -605,6 +605,7 @@
 (property "Footprint" "ESP32-P4-NANO:ESP32-P4-NANO_OnTop_UpsideDown" (at 204.47 88.9 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (property "Datasheet" "" (at 204.47 88.9 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (property "Description" "" (at 204.47 88.9 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+(property "Sockets" "2x LCSC C64320 (2x13, 2.54 mm, 8.5 mm high)" (at 204.47 88.9 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (pin "P1_1" (uuid "3daf1e24-deb1-51eb-a8ae-6f49d87916e9"))
 (pin "P1_2" (uuid "7ce9eb8d-ec37-5c5d-b9b4-902eb33a7430"))
 (pin "P1_3" (uuid "0141aac6-8706-5e9e-ae0a-9f37e778719b"))

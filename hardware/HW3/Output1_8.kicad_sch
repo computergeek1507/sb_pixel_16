@@ -3382,7 +3382,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 162.56 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -3556,7 +3556,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 173.99 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -3730,7 +3730,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 185.42 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -3904,7 +3904,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 196.85 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -4078,7 +4078,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 208.28 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -4252,7 +4252,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 219.71 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -4426,7 +4426,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 231.14 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -4865,7 +4865,7 @@
 				)
 			)
 		)
-		(property "LCSC" ""
+		(property "LCSC" "C3207000"
 			(at 151.13 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -5862,6 +5862,7 @@
 (property "Datasheet" "" (at 113.03 127 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (property "Description" "" (at 113.03 127 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (property "MPN" "SN74AHCT595PWR" (at 113.03 127 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
+(property "LCSC" "C202237" (at 113.03 127 0) (hide yes) (show_name no) (do_not_autoplace no) (effects (font (size 1.27 1.27))))
 (pin "14" (uuid "6937af3d-679f-5396-982d-08e7fe6bb93e"))
 (pin "11" (uuid "3a5f7b5d-4f0a-5119-b860-7092b16fca72"))
 (pin "12" (uuid "b350aa90-4337-5682-bc30-e455cce4dd57"))
