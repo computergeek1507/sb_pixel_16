@@ -72,8 +72,10 @@ and lay the NANO on it before ordering.
 under the carrier with the sockets on the bottom. It's the mirror image: this
 schematic works with either, a finished board doesn't.
 
-For the 3D view, save Waveshare's STEP file as
-`HW3/libraries/ESP32-P4-NANO/ESP32-P4-NANO.3dshapes/ESP32-P4-NANO.step`.
+The 3D model in that library is Waveshare's own STEP file.
+
+Parts carry their LCSC number for JLCPCB assembly. The two NANO sockets are LCSC
+C64320, soldered by hand. Fit either U7 or U2: both feed the 5 V rail.
 
 Put 33 Ω in series with each, at the NANO. CLK gets one resistor and one trace per
 chip, split before the resistors. Keep CLK and LATCH short, over a ground plane,
