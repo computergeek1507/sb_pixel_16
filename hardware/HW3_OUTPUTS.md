@@ -54,8 +54,7 @@ plugs into the carrier **face down**. USB-C, the SD slot and the buttons stay
 reachable. From Waveshare's drawing of 2026-03-31, seen from above the carrier with
 USB-C at the top:
 
-- P1 (J29, the speaker side) is on the right, P2 (J30, the microphone side) on the
-  left. Pin 1 of both is at the USB-C end.
+- P1 (the speaker side) is on the right, P2 (the microphone side) on the left. Pin 1 of both is at the USB-C end.
 - P2 pin 1 is 44.50 mm left of P1 pin 1, on the same line.
 - The four holes are 2.7 mm, 45.1 × 45.1 mm apart.
 - The Ethernet jack is 13.6 mm high and the USB-A jack 14.4 mm. Ordinary 8.5 mm
@@ -63,10 +62,18 @@ USB-C at the top:
   from 4.2 mm past the middle of the NANO to the board edge. The USB-A jack then
   sticks out about 2 mm below a 1.6 mm board, so use longer standoffs.
 
-The J29 footprint has all of this: holes, outline, place for J30, cutout on
-Dwgs.User (copy it to Edge.Cuts) and a no-copper area under the Wi-Fi antenna. Put
-it at the carrier's edge, unrotated, J30 too. Print it 1:1 and lay the NANO on it
-before ordering.
+The NANO is one part in the schematic, U1, with pins named by header (`P1_1` is pin 1
+of P1). Its footprint, `ESP32-P4-NANO_OnTop_UpsideDown`, has both sockets, the holes,
+the outline, the cutout on Dwgs.User (copy it to Edge.Cuts) and a no-copper area under
+the Wi-Fi antenna. Put it at the carrier's edge with the jacks outward. Print it 1:1
+and lay the NANO on it before ordering.
+
+`HW3/libraries/ESP32-P4-NANO` also has `ESP32-P4-NANO_UnderPCB`, for a NANO hanging
+under the carrier with the sockets on the bottom. It's the mirror image: this
+schematic works with either, a finished board doesn't.
+
+For the 3D view, save Waveshare's STEP file as
+`HW3/libraries/ESP32-P4-NANO/ESP32-P4-NANO.3dshapes/ESP32-P4-NANO.step`.
 
 Put 33 Ω in series with each, at the NANO. CLK gets one resistor and one trace per
 chip, split before the resistors. Keep CLK and LATCH short, over a ground plane,

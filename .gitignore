@@ -12,3 +12,6 @@ fp-info-cache
 # KiCad lock files
 *.lck
 ~*.lck
+
+# 24 MB; get it from Waveshare (see hardware/HW3_OUTPUTS.md)
+hardware/HW3/libraries/ESP32-P4-NANO/ESP32-P4-NANO.3dshapes/
