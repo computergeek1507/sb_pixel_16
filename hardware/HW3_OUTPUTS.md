@@ -45,12 +45,28 @@ The rest of the board:
 
 Leave everything else on the headers open. GPIO6 and 54 go to the Wi-Fi chip, 45
 switches the SD card, 0 and 1 have a crystal, 24 and 25 are USB, 36-38 are read at
-boot. The pin numbers come from a pin table on espboards.dev: check them against
-the module before ordering boards.
+boot. The pin numbers match Waveshare's pin definition picture.
 
-J29 (P1) and J30 (P2) are two separate 2×13 sockets in the schematic. Take the
-distance between them, and which side of the module the pins are on, from
-Waveshare's dimension drawing or the module itself before placing them.
+### Mounting the NANO
+
+Its header pins point up, on the same side as the Ethernet and USB-A jacks, so it
+plugs into the carrier **face down**. USB-C, the SD slot and the buttons stay
+reachable. From Waveshare's drawing of 2026-03-31, seen from above the carrier with
+USB-C at the top:
+
+- P1 (J29, the speaker side) is on the right, P2 (J30, the microphone side) on the
+  left. Pin 1 of both is at the USB-C end.
+- P2 pin 1 is 44.50 mm left of P1 pin 1, on the same line.
+- The four holes are 2.7 mm, 45.1 × 45.1 mm apart.
+- The Ethernet jack is 13.6 mm high and the USB-A jack 14.4 mm. Ordinary 8.5 mm
+  sockets leave about 11 mm, so the carrier needs a cutout under both: 25.2 mm wide,
+  from 4.2 mm past the middle of the NANO to the board edge. The USB-A jack then
+  sticks out about 2 mm below a 1.6 mm board, so use longer standoffs.
+
+The J29 footprint has all of this: holes, outline, place for J30, cutout on
+Dwgs.User (copy it to Edge.Cuts) and a no-copper area under the Wi-Fi antenna. Put
+it at the carrier's edge, unrotated, J30 too. Print it 1:1 and lay the NANO on it
+before ordering.
 
 Put 33 Ω in series with each, at the NANO. CLK gets one resistor and one trace per
 chip, split before the resistors. Keep CLK and LATCH short, over a ground plane,
