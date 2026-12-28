@@ -36,14 +36,15 @@
 // NOTE: DATA14=GPIO24 (USB DM) and DATA16=GPIO25 (USB DP) — using these for
 // pixel output disables USB on-the-fly; acceptable since USB is not needed here.
 #if HW_VERSION == 3
-// ---- HW3: three 74AHCT595s instead, see hardware/HW3_OUTPUTS.md. On the module
-// pins that were DATA1-DATA6, so a 16-port board can feed a breadboard. ----
-#define PIN_SR_DATA1  19   // ports 1-8
-#define PIN_SR_DATA2  18   // ports 9-16
-#define PIN_SR_DATA3  17   // ports 17-24
-#define PIN_SR_LATCH  16   // RCLK of all three
-#define PIN_SR_CLK    15   // SRCLK of all three, 20 MHz
-#define PIN_SR_OE     14   // OE of all three, low = on
+// ---- HW3: Waveshare ESP32-P4-NANO and three 74AHCT595s, see
+// hardware/HW3_OUTPUTS.md. GPIO6, 14-19 and 54 belong to the NANO's Wi-Fi chip.
+// The ESP32-P4-ETH has these pins too, so it runs this build on a breadboard. ----
+#define PIN_SR_DATA1   2   // ports 1-8
+#define PIN_SR_DATA2   3   // ports 9-16
+#define PIN_SR_DATA3   4   // ports 17-24
+#define PIN_SR_LATCH   5   // RCLK of all three
+#define PIN_SR_CLK    32   // SRCLK of all three, 20 MHz
+#define PIN_SR_OE     33   // OE of all three, low = on
 #else
 #define PIN_P0   19   // DATA1
 #define PIN_P1   18   // DATA2
@@ -200,7 +201,11 @@ typedef struct {
     } triggers[TRIG_COUNT];
     String   fppHost   = "";        // FPP's IP or host name (optionally :port)
 
+#if HW_VERSION == 3
+#define DMX_TX_PIN 47      // GPIO54 resets the NANO's Wi-Fi chip
+#else
 #define DMX_TX_PIN 54
+#endif
 } AppConfig;
 
 // ── Runtime stats (updated in loop) ──────────────────────────────────────────
