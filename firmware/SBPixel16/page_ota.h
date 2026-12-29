@@ -62,5 +62,5 @@ void api_ota_complete(AsyncWebServerRequest *req) {
     req->send(ok ? 200 : 400, "application/json",
               ok ? "{\"ok\":true}"
                  : "{\"error\":\"" + String(Update.errorString()) + "\"}");
-    if (ok) { delay(500); ESP.restart(); }
+    if (ok) { delay(2000); ESP.restart(); }
 }

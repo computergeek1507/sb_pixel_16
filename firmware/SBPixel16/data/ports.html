@@ -16,6 +16,10 @@
     width: 64px; background: #16213e; color: #e0e0e0;
     border: 1px solid #0f3460; border-radius: 4px; padding: 2px 4px;
   }
+  input[type=text].desc {
+    width: 120px; background: #16213e; color: #e0e0e0;
+    border: 1px solid #0f3460; border-radius: 4px; padding: 2px 4px;
+  }
   select {
     background: #16213e; color: #e0e0e0;
     border: 1px solid #0f3460; border-radius: 4px; padding: 2px 4px;
@@ -59,6 +63,7 @@
   <thead>
     <tr>
       <th>Port</th>
+      <th>Description</th>
       <th>Pixels</th>
       <th>Start Ch.</th>
       <th>Color Order</th>
@@ -100,6 +105,11 @@ const COLOR_ORDERS = ['GRB','RGB','BGR','RBG','GBR','BRG'];
 const BRIGHTNESS_LEVELS = [100,90,80,70,60,50,40,30,20,10];
 let cfg = null;
 
+function escapeAttr(s) {
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 function toggleDmx(on) {
   document.getElementById('dmxFields').style.display = on ? '' : 'none';
 }
@@ -125,6 +135,7 @@ fetch('/api/config').then(r => r.json()).then(d => {
     const tr = document.createElement('tr');
     tr.innerHTML =
       `<td>${i + 1}</td>` +
+      `<td><input type="text" class="desc" id="ds${i}" maxlength="40" value="${escapeAttr(p.description)}" placeholder="e.g. Mega Tree"></td>` +
       `<td><input type="number" id="pc${i}" min="1" max="680" value="${p.pixelCount}"></td>` +
       `<td><input type="number" id="sc${i}" min="1"           value="${p.startChannel}"></td>` +
       `<td><select id="co${i}">${coOpts}</select></td>` +
@@ -172,6 +183,7 @@ function save() {
     cfg.ports[i].nullPixels   = parseInt(document.getElementById(`np${i}`).value, 10);
     cfg.ports[i].grouping     = parseInt(document.getElementById(`gr${i}`).value, 10);
     cfg.ports[i].brightness   = parseInt(document.getElementById(`br${i}`).value, 10);
+    cfg.ports[i].description  = document.getElementById(`ds${i}`).value;
   }
   cfg.dmxEnabled  = document.getElementById('dmxEnabled').checked;
   cfg.dmxChannels = parseInt(document.getElementById('dmxChannels').value, 10);

@@ -41,6 +41,7 @@ static FppSync fppSync;                 // FPP MultiSync discovery + remote mode
 #include "page_sd.h"
 #include "page_test.h"
 #include "page_play.h"
+#include "page_espixelstick.h"
 #include "sb_discovery.h"
 #include "gpio_triggers.h"
 
@@ -53,8 +54,9 @@ static uint8_t rawBuf[NUM_PORTS][MAX_PIXELS * 3];
 
 uint32_t g_e131Packets = 0;
 uint32_t g_ddpPackets  = 0;
-uint32_t g_fps         = 0;
 uint32_t g_lastPacket  = 0;
+uint32_t g_dataBlanks  = 0;   // times the no-data timeout has blanked the outputs
+uint32_t g_fps         = 0;
 uint32_t g_vin1_mv     = 0;
 uint32_t g_vin2_mv     = 0;
 uint8_t  g_testMode    = 0;
@@ -137,6 +139,7 @@ void configToJSON(String &out) {
         p["nullPixels"]   = cfg.ports[i].nullPixels;
         p["grouping"]     = cfg.ports[i].grouping;
         p["brightness"]   = cfg.ports[i].brightness;
+        p["description"]  = cfg.ports[i].description;
     }
 
     doc["dmxEnabled"]  = cfg.dmxEnabled;
@@ -195,6 +198,7 @@ bool jsonToConfig(const String &json) {
         if (p["nullPixels"].is<int>())   cfg.ports[i].nullPixels   = p["nullPixels"].as<uint8_t>();
         if (p["grouping"].is<int>())     cfg.ports[i].grouping     = p["grouping"].as<uint8_t>();
         if (p["brightness"].is<int>())   cfg.ports[i].brightness   = p["brightness"].as<uint8_t>();
+        if (p["description"].is<const char*>()) cfg.ports[i].description = p["description"].as<String>();
         i++;
     }
     if (doc["dmxEnabled"].is<bool>())  cfg.dmxEnabled  = doc["dmxEnabled"].as<bool>();
@@ -255,6 +259,7 @@ void defaultConfig() {
         cfg.ports[i].nullPixels   = 0;
         cfg.ports[i].grouping     = 1;
         cfg.ports[i].brightness   = 30;
+        cfg.ports[i].description = "";
     }
 }
 
@@ -523,7 +528,7 @@ void updateOLED() {
                          : cfg.playNoTime   ? "No clock: playing"
                                             : "No clock: set time", sizeof(row36));
         }
-        if (g_testMode != 5 && g_testMode != 7 && g_testMode != 9) {   // test modes 5/7/9 use this row
+        if (g_testMode != 5 && g_testMode != 7) {   // test modes 5/7 use this row
             oled.setCursor(0, 36);
             oled.print(row36);
         }
@@ -543,7 +548,7 @@ void updateOLED() {
         else                      strlcpy(row, "Idle", sizeof(row));
         oled.setCursor(0, 27);
         oled.print(row);
-        if (g_testMode != 5 && g_testMode != 7 && g_testMode != 9) {
+        if (g_testMode != 5 && g_testMode != 7) {
             oled.setCursor(0, 36);
             if (fppSync.syncPackets()) { oled.print("From "); oled.print(fppSync.master().toString()); }
             else oled.print("Waiting for FPP");
@@ -569,12 +574,7 @@ void updateOLED() {
         oled.setCursor(0, 36);
         oled.print("Port ");
         oled.print(g_testPort + 1);
-        oled.print(g_testPort % 2 == 0 ? " RED" : " BLUE");
-    } else if (g_testMode == 9) {
-        oled.setCursor(0, 36);
-        oled.print("Port ");
-        oled.print(g_testPort + 1);
-        oled.print(g_testPort == 0 ? " BLUE" : " RED");
+        oled.print(" RED");
     } else if (g_testMode == 7) {
         char cbuf[22];
         snprintf(cbuf, sizeof(cbuf), "Port %u #%06lX", g_testSinglePort + 1,
@@ -631,28 +631,37 @@ void setupDmx() {
 // ── E1.31 packet parsing ──────────────────────────────────────────────────────
 
 static void parseE131() {
+  // Drain every packet already queued, not just one: a full frame can span
+  // several universes/packets, and reading only one per loop() call let the
+  // render tick fire on a half-updated frame — a torn, flickering image —
+  // whenever the rest of the frame's packets were still waiting in the
+  // socket.
+  for (int guard = 0; guard < 64; guard++) {
     int pktLen = e131Udp.parsePacket();
-    // parsePacket() returns nothing more while any of a packet is unread, so
-    // always clear() what isn't wanted.
-    if (pktLen < 638) { e131Udp.clear(); return; }
+    if (pktLen == 0) return;   // nothing left queued
+    // 126-byte fixed header + at least 1 data byte. Not 126+512: a universe
+    // can validly carry fewer than 512 channels (510 is a common choice, so
+    // every channel lands on a whole RGB pixel), and this used to assume the
+    // full 512 and silently reject every smaller, still-valid packet.
+    if (pktLen < 127) { e131Udp.clear(); continue; }
     e131Udp.read(e131Buf, sizeof(e131Buf));
     e131Udp.clear();
 
-    if (memcmp(&e131Buf[4], ACN_ID, 12) != 0) return;
+    if (memcmp(&e131Buf[4], ACN_ID, 12) != 0) continue;
     uint32_t rootVec  = ((uint32_t)e131Buf[18] << 24) | ((uint32_t)e131Buf[19] << 16) |
                         ((uint32_t)e131Buf[20] << 8)  |  e131Buf[21];
     uint32_t frameVec = ((uint32_t)e131Buf[40] << 24) | ((uint32_t)e131Buf[41] << 16) |
                         ((uint32_t)e131Buf[42] << 8)  |  e131Buf[43];
-    if (rootVec != 0x04 || frameVec != 0x02) return;
-    if (e131Buf[117] != 0x02) return;
-    if (e131Buf[125] != 0x00) return;
+    if (rootVec != 0x04 || frameVec != 0x02) continue;
+    if (e131Buf[117] != 0x02) continue;
+    if (e131Buf[125] != 0x00) continue;
 
     uint16_t universe  = ((uint16_t)e131Buf[113] << 8) | e131Buf[114];
     const uint8_t *chanData = &e131Buf[126];
     uint16_t chanCount = (uint16_t)(((e131Buf[123] << 8) | e131Buf[124]) - 1);
     if (chanCount > 512) chanCount = 512;
 
-    if (universe < cfg.uniStart) return;
+    if (universe < cfg.uniStart) continue;
 
     for (int port = 0; port < NUM_PORTS; port++) {
         uint32_t portAbs0 = cfg.ports[port].startChannel - 1;
@@ -685,11 +694,18 @@ static void parseE131() {
 
     g_lastPacket = millis();
     g_e131Packets++;
+  }
 }
 
 // ── DDP packet parsing ────────────────────────────────────────────────────────
 
 static void parseDDP() {
+  // Drain every packet already queued, not just one: a full frame can now
+  // span several DDP packets (1440 B max each), and reading only one per
+  // loop() call let the render tick fire on a half-updated frame — a torn,
+  // flickering image — whenever the rest of the frame's packets were still
+  // waiting in the socket.
+  for (int guard = 0; guard < 64; guard++) {
     int pktLen = ddpUdp.parsePacket();
     if (pktLen < 10) { ddpUdp.clear(); return; }
     int len = ddpUdp.read(ddpBuf, sizeof(ddpBuf));
@@ -704,16 +720,16 @@ static void parseDDP() {
     // Version 1 data packets only: not queries (0x02) or replies (0x04). PUSH
     // (0x01) marks the last packet of a frame, so it is not required here;
     // every packet carries pixel data.
-    if ((flags & 0xC0) != 0x40) return;
-    if (flags & 0x06) return;
+    if ((flags & 0xC0) != 0x40) continue;
+    if (flags & 0x06) continue;
     // Data type: xLights and FPP send 0 (undefined), the DDP spec's RGB 8-bit
     // is 0x0B, and older SB tools sent 0x01. Anything else isn't RGB pixels.
-    if (type != 0x00 && type != 0x01 && type != 0x0B) return;
+    if (type != 0x00 && type != 0x01 && type != 0x0B) continue;
 
     int hdr = (flags & 0x10) ? 14 : 10;   // TIMECODE flag adds 4 header bytes
-    if (len <= hdr) return;
+    if (len <= hdr) continue;
     if (hdr + dlen > len) dlen = (uint16_t)(len - hdr);
-    if (dlen == 0) return;
+    if (dlen == 0) continue;
     const uint8_t *data = &ddpBuf[hdr];
 
     uint32_t pktAbs0 = offset;
@@ -746,6 +762,7 @@ static void parseDDP() {
 
     g_lastPacket = millis();
     g_ddpPackets++;
+  }
 }
 
 // ── ADC ───────────────────────────────────────────────────────────────────────
@@ -795,7 +812,6 @@ static const char* testModeName() {
         case 6: return "WHITE";
         case 7: return "PORT";
         case 8: return "COUNT";
-        case 9: return "CYCLE1S";
         default: return "OFF";
     }
 }
@@ -888,7 +904,8 @@ static void hsv2rgb(uint8_t h, uint8_t v, uint8_t &r, uint8_t &g, uint8_t &b) {
 
 void applyTestPattern() {
     // Mode 5: light one port at a time for PORT_CYCLE_MS, cycling all ports.
-    // Odd port numbers (1,3,5,…) red, even (2,4,6,…) blue.
+    // The active port is red, every other port is blue, so the one under
+    // test always stands out against the rest.
     if (g_testMode == 5) {
         uint32_t now = millis();
         if (now - s_portCycleTimer >= PORT_CYCLE_MS) {
@@ -898,36 +915,8 @@ void applyTestPattern() {
         g_testPort = s_portCycle;
         for (int port = 0; port < NUM_PORTS; port++) {
             uint8_t r = 0, b = 0;
-            if (port == s_portCycle) {
-                if (port % 2 == 0) r = 255;   // port 1,3,5,… (odd number) → red
-                else               b = 255;   // port 2,4,6,… (even number) → blue
-            }
-            int pixN = cfg.ports[port].pixelCount;
-            for (int px = 0; px < pixN; px++) {
-                rawBuf[port][px * 3 + 0] = r;
-                rawBuf[port][px * 3 + 1] = 0;
-                rawBuf[port][px * 3 + 2] = b;
-            }
-        }
-        return;
-    }
-
-    // Mode 9: like mode 5, but PORT_CYCLE_FAST_MS per port, and port 1 is
-    // always blue (so it's the one port you can tell apart at a glance)
-    // while every other port cycles through red.
-    if (g_testMode == 9) {
-        uint32_t now = millis();
-        if (now - s_portCycleTimer >= PORT_CYCLE_FAST_MS) {
-            s_portCycleTimer = now;
-            s_portCycle = (s_portCycle + 1) % NUM_PORTS;
-        }
-        g_testPort = s_portCycle;
-        for (int port = 0; port < NUM_PORTS; port++) {
-            uint8_t r = 0, b = 0;
-            if (port == s_portCycle) {
-                if (port == 0) b = 255;   // port 1 → blue
-                else           r = 255;   // every other port → red
-            }
+            if (port == s_portCycle) r = 255;
+            else                     b = 255;
             int pixN = cfg.ports[port].pixelCount;
             for (int px = 0; px < pixN; px++) {
                 rawBuf[port][px * 3 + 0] = r;
@@ -1028,6 +1017,16 @@ void setupWebServer() {
         nullptr,
         api_play);
     web.on("/api/stop", HTTP_POST, api_stop);
+
+    // ESPixelStick V4 compatibility shim, for xLights' "Controller Connection"
+    // Output/Input upload (add the controller by IP; no multicast discovery).
+    web.on("/conf/admininfo.json",     HTTP_GET,  api_esps_admininfo_get);
+    web.on("/conf/output_config.json", HTTP_GET,  api_esps_output_get);
+    web.on("/conf/input_config.json",  HTTP_GET,  api_esps_input_get);
+    web.on("/conf/output_config.json", HTTP_POST,
+        [](AsyncWebServerRequest *req) {}, nullptr, api_esps_output_post);
+    web.on("/conf/input_config.json", HTTP_POST,
+        [](AsyncWebServerRequest *req) {}, nullptr, api_esps_input_post);
 
     web.serveStatic("/", LittleFS, "/").setDefaultFile("index.html");
 
@@ -1177,7 +1176,7 @@ void loop() {
     // and blank the pixels when a test ends so no pattern is left behind.
     static uint8_t s_prevTestMode = 0;
     if (g_testMode != s_prevTestMode) {
-        if (g_testMode == 5 || g_testMode == 9) { s_portCycle = 0; s_portCycleTimer = now; }
+        if (g_testMode == 5) { s_portCycle = 0; s_portCycleTimer = now; }
         if (g_testMode == 0) memset(rawBuf, 0, sizeof(rawBuf));
         s_prevTestMode = g_testMode;
         updateOLED();
@@ -1220,9 +1219,6 @@ void loop() {
                 memset(dmxBuf, 0, sizeof(dmxBuf));
             }
             s_remoteLit = lit;
-        } else if (s_ethConnected) {
-            if (cfg.protocol == PROTO_E131) parseE131();
-            else                            parseDDP();
         }
     }
 
@@ -1231,9 +1227,26 @@ void loop() {
 
         if (g_testMode > 0) {
             applyTestPattern();
-        } else if (g_lastPacket && (now - g_lastPacket) > DATA_TIMEOUT && !fseq.oneShot()) {
-            memset(rawBuf, 0, sizeof(rawBuf));
-            g_lastPacket = 0;
+        } else if (g_testMode == 0 && !fseq.oneShot() && cfg.protocol != PROTO_FSEQ &&
+                   cfg.protocol != PROTO_FPP) {
+            // Pull in and apply whatever's arrived since the last render, right
+            // before this render — not spread across loop() calls in between,
+            // so a write to rawBuf is always immediately followed by the show()
+            // that uses it, the same as every other mode here already does.
+            if (s_ethConnected) {
+                if (cfg.protocol == PROTO_E131) parseE131();
+                else                            parseDDP();
+            }
+            // millis() fresh here, not the loop()-start `now`: parseE131()/
+            // parseDDP() just set g_lastPacket from their own, later millis()
+            // call, which can tick past a stale `now` and underflow the
+            // subtraction (both unsigned) into a huge value — blanking on
+            // almost every packet instead of only after real silence.
+            if (g_lastPacket && (millis() - g_lastPacket) > DATA_TIMEOUT) {
+                memset(rawBuf, 0, sizeof(rawBuf));
+                g_lastPacket = 0;
+                g_dataBlanks++;
+            }
         }
 
         parlio.show(rawBuf, cfg);

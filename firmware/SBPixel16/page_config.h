@@ -67,6 +67,10 @@ static bool validateConfig(const AppConfig &c, String &err) {
             err = "port " + String(i) + " brightness must be 0-100";
             return false;
         }
+        if (c.ports[i].description.length() > 40) {
+            err = "port " + String(i) + " description max 40 characters";
+            return false;
+        }
     }
     return true;
 }

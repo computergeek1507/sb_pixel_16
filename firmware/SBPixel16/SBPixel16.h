@@ -2,17 +2,16 @@
 
 // ── Firmware version ──────────────────────────────────────────────────────────
 #define FW_VERSION    "1.0.0"                 // semantic version (bump on release)
-#define FW_BUILD      31                     // build number (bump each flashed build)
+#define FW_BUILD      46                     // build number (bump each flashed build)
 #define FW_BUILD_DATE (__DATE__ " " __TIME__) // compile timestamp = unique build id
 
 // ── Board / port constants ────────────────────────────────────────────────────
 
 #define NUM_PORTS       16
-#define MAX_PIXELS      340     // max pixels per port; increase if needed (affects FPS)
-#define DATA_TIMEOUT    1000    // ms before clearing pixels on no data
+#define MAX_PIXELS      400     // max pixels per port; increase if needed (affects FPS)
 #define REFRESH         25      // ms between FastLED.show() calls (~40fps target)
+#define DATA_TIMEOUT    1000    // ms before clearing pixels on no data
 #define PORT_CYCLE_MS   2000    // port-cycle test: ms each port stays lit
-#define PORT_CYCLE_FAST_MS 1000 // fast port-cycle test (mode 9): ms each port stays lit
 #define HTTP_PORT       80
 #define E131_UDP_PORT   5568
 #define DDP_UDP_PORT    4048
@@ -145,6 +144,7 @@ typedef struct {
     uint8_t  nullPixels;    // sacrificial pixels sent before data (0–MAX_NULL_PIXELS)
     uint8_t  grouping;      // physical LEDs per logical pixel (1 = no grouping)
     uint8_t  brightness;    // per-port output brightness, percent (0-100)
+    String   description;  // free-text label (e.g. prop name), set by xLights/SB Show Builder uploads or by hand
 } PortConfig;
 
 typedef struct {
@@ -186,8 +186,9 @@ typedef struct {
 // ── Runtime stats (updated in loop) ──────────────────────────────────────────
 extern uint32_t g_e131Packets;
 extern uint32_t g_ddpPackets;
-extern uint32_t g_fps;
 extern uint32_t g_lastPacket;
+extern uint32_t g_dataBlanks;
+extern uint32_t g_fps;
 
 // ADC readings (millivolts, updated every 500 ms)
 extern uint32_t g_vin1_mv;
@@ -198,7 +199,7 @@ extern uint8_t  g_testMode;
 extern uint8_t  g_testPort;   // active port (0-based) in the port-cycle test
 extern uint8_t  g_testSinglePort;  // port (0-based) lit by test mode 7
 extern uint32_t g_testColor;       // 0xRRGGBB for test mode 7
-#define TEST_MODE_COUNT 10         // OFF RED GREEN BLUE RAINBOW PORTS WHITE PORT COUNT CYCLE1S
+#define TEST_MODE_COUNT 9          // OFF RED GREEN BLUE RAINBOW PORTS WHITE PORT COUNT
 
 // True if the PARLIO WS2812 driver initialized OK (else pixel output is dead).
 extern bool g_parlioOk;

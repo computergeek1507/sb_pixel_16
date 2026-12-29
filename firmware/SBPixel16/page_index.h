@@ -24,7 +24,7 @@ void get_status(AsyncWebServerRequest *request) {
                       : cfg.protocol == PROTO_FPP  ? "fpp"
                                                    : "e131";
     snprintf(buf, sizeof(buf),
-        "{\"fps\":%lu,\"e131Packets\":%lu,\"ddpPackets\":%lu"
+        "{\"fps\":%lu,\"e131Packets\":%lu,\"ddpPackets\":%lu,\"dataBlanks\":%lu"
         ",\"protocol\":\"%s\""
         ",\"vin1_mv\":%lu,\"vin2_mv\":%lu"
         ",\"testMode\":%u,\"testPort\":%u,\"testColor\":\"%06lX\""
@@ -42,6 +42,7 @@ void get_status(AsyncWebServerRequest *request) {
         (unsigned long)g_fps,
         (unsigned long)g_e131Packets,
         (unsigned long)g_ddpPackets,
+        (unsigned long)g_dataBlanks,
         proto,
         (unsigned long)g_vin1_mv,
         (unsigned long)g_vin2_mv,

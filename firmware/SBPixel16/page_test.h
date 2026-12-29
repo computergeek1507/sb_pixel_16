@@ -3,21 +3,21 @@
 // POST /api/test?mode=N[&port=P][&color=RRGGBB]
 //
 // Test patterns (they override E1.31 / DDP / FSEQ while on):
-//   0 OFF   1 RED   2 GREEN   3 BLUE   4 RAINBOW   5 PORTS (cycle, 2 s each)
+//   0 OFF   1 RED   2 GREEN   3 BLUE   4 RAINBOW
+//   5 PORTS (cycle, 2 s each; active port red, every other port blue)
 //   6 WHITE (mind the power draw)   7 PORT (only port P, 1-16, in color)
 //   8 COUNT (port N lights N pixels, white - count them to read the port number)
-//   9 CYCLE1S (cycle, 1 s each; port 1 blue, every other port red)
 // Per-port brightness and color order still apply. BTN1 cycles modes 0-5.
 // /api/status reports testMode, testPort (1-based) and testColor.
 
 void api_test(AsyncWebServerRequest *req) {
     if (!req->hasParam("mode")) {
-        req->send(400, "application/json", "{\"error\":\"mode required (0-9)\"}");
+        req->send(400, "application/json", "{\"error\":\"mode required (0-8)\"}");
         return;
     }
     long mode = req->getParam("mode")->value().toInt();
     if (mode < 0 || mode >= TEST_MODE_COUNT) {
-        req->send(400, "application/json", "{\"error\":\"mode must be 0-9\"}");
+        req->send(400, "application/json", "{\"error\":\"mode must be 0-8\"}");
         return;
     }
     if (req->hasParam("port")) {
