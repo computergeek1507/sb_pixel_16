@@ -107,50 +107,59 @@ private:
     size_t                  _bufWords = 0;
     int                     _maxPhys  = 0;
 
-    // Returns the wire byte (0=first/G, 1=second/R, 2=third/B for WS2812)
-    // for physical pixel physPx on the given port, applying color order.
-    // Returns 0 (black) for null pixels and pixels beyond the port's count.
-    static uint8_t wireByte(int physPx, int wireIdx, int port,
-                             const uint8_t rawBuf[][MAX_PIXELS * 3],
-                             const AppConfig &cfg)
+    // Fills wireBytes[port][0..2] (wire order G,R,B — or as remapped by
+    // colorOrder) for physical pixel physPx on every port, applying
+    // brightness and color order once per pixel rather than once per bit.
+    // 0 (black) for null pixels and pixels beyond the port's count.
+    static void wireBytesForPixel(int physPx, const uint8_t rawBuf[][MAX_PIXELS * 3],
+                                   const AppConfig &cfg, uint8_t wireBytes[NUM_PORTS][3])
     {
-        const int nullN  = cfg.ports[port].nullPixels;
-        const int pixN   = cfg.ports[port].pixelCount;
-        const int groupN = max(1, (int)cfg.ports[port].grouping);
+        for (int port = 0; port < NUM_PORTS; port++) {
+            const int nullN  = cfg.ports[port].nullPixels;
+            const int pixN   = cfg.ports[port].pixelCount;
+            const int groupN = max(1, (int)cfg.ports[port].grouping);
+            uint8_t *w = wireBytes[port];
 
-        if (physPx < nullN || physPx >= nullN + pixN * groupN)
-            return 0;
+            if (physPx < nullN || physPx >= nullN + pixN * groupN) {
+                w[0] = w[1] = w[2] = 0;
+                continue;
+            }
 
-        const int logi = (physPx - nullN) / groupN;
-        // Per-port brightness scaling (percent 0-100) applied per channel.
-        const uint16_t bri = min<uint16_t>(cfg.ports[port].brightness, 100);
-        const uint8_t r = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 0] * bri / 100);
-        const uint8_t g = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 1] * bri / 100);
-        const uint8_t b = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 2] * bri / 100);
+            const int logi = (physPx - nullN) / groupN;
+            // Per-port brightness scaling (percent 0-100) applied per channel.
+            const uint16_t bri = min<uint16_t>(cfg.ports[port].brightness, 100);
+            const uint8_t r = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 0] * bri / 100);
+            const uint8_t g = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 1] * bri / 100);
+            const uint8_t b = (uint8_t)((uint16_t)rawBuf[port][logi * 3 + 2] * bri / 100);
 
-        // Map logical RGB → physical wire byte order for this LED type.
-        // WS2812 wire order is G, R, B (MSB first within each byte).
-        uint8_t w[3];
-        switch (cfg.ports[port].colorOrder) {
-            case CO_RGB: w[0]=r; w[1]=g; w[2]=b; break;
-            case CO_BGR: w[0]=b; w[1]=g; w[2]=r; break;
-            case CO_RBG: w[0]=r; w[1]=b; w[2]=g; break;
-            case CO_GBR: w[0]=g; w[1]=b; w[2]=r; break;
-            case CO_BRG: w[0]=b; w[1]=r; w[2]=g; break;
-            default:     w[0]=g; w[1]=r; w[2]=b; break; // CO_GRB (WS2812 default)
+            // Map logical RGB → physical wire byte order for this LED type.
+            // WS2812 wire order is G, R, B (MSB first within each byte).
+            switch (cfg.ports[port].colorOrder) {
+                case CO_RGB: w[0]=r; w[1]=g; w[2]=b; break;
+                case CO_BGR: w[0]=b; w[1]=g; w[2]=r; break;
+                case CO_RBG: w[0]=r; w[1]=b; w[2]=g; break;
+                case CO_GBR: w[0]=g; w[1]=b; w[2]=r; break;
+                case CO_BRG: w[0]=b; w[1]=r; w[2]=g; break;
+                default:     w[0]=g; w[1]=r; w[2]=b; break; // CO_GRB (WS2812 default)
+            }
         }
-        return w[wireIdx];
     }
 
     void encode(const uint8_t rawBuf[][MAX_PIXELS * 3], const AppConfig &cfg) {
+        uint8_t wireBytes[NUM_PORTS][3];
         for (int p = 0; p < _maxPhys; p++) {
+            // Brightness/color-order only depends on (pixel, port), not on
+            // which of its 24 bits is being written — compute each port's 3
+            // wire bytes once here instead of 24 times (every bit) below.
+            wireBytesForPixel(p, rawBuf, cfg, wireBytes);
+
             for (int b = 0; b < 24; b++) {
                 const int wireByteIdx = b / 8;          // 0=G, 1=R, 2=B
                 const int wireBitPos  = 7 - (b & 7);   // MSB first
 
                 uint16_t mask = 0;
                 for (int port = 0; port < NUM_PORTS; port++) {
-                    if ((wireByte(p, wireByteIdx, port, rawBuf, cfg) >> wireBitPos) & 1)
+                    if ((wireBytes[port][wireByteIdx] >> wireBitPos) & 1)
                         mask |= (uint16_t)(1u << port);
                 }
 
